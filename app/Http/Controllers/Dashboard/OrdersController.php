@@ -23,6 +23,7 @@ use Naluz\Auth\Auth;
 use Naluz\Http\HttpException;
 use Naluz\Http\Request;
 use Naluz\Http\Response;
+use Naluz\Session\Store;
 use Naluz\Validation\ValidationException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -42,16 +43,16 @@ final class OrdersController
         $plan = (string) ($body['plan'] ?? '');
         $period = (string) ($body['period'] ?? '');
         if (!$plans->canBuy($page, $plan, $period)) {
-            throw new ValidationException(['plan' => ['That plan cannot be bought for this page.']], ['plan' => $plan]);
+            return $this->refusePlan($request, $page, $plan, 'That plan cannot be bought for this page.');
         }
         // the page's template has to come with the plan, or the page would go live in another one
         $template = Designs::layout($page->layout);
         if (!$plans->allowsTemplate($plan, $template)) {
-            throw new ValidationException(['plan' => [sprintf(
+            return $this->refusePlan($request, $page, $plan, sprintf(
                 'Your page uses the %s template, which comes with %s. Choose one of those plans, or pick another template first.',
                 Designs::LAYOUTS[$template]['name'],
                 $plans->names($plans->plansWithTemplate($template)),
-            )]], ['plan' => $plan]);
+            ));
         }
 
         // Clicking "buy" twice must not create two orders to pay.
@@ -271,6 +272,22 @@ final class OrdersController
     }
 
     /** Online payments (GCash, PayMaya, card) are how to pay when the provider has both its keys. */
+    /**
+     * A plan that cannot be bought: back to the editor's plan section, where the reason is shown. The usual redirect back of a validation error goes to
+     * the Referer, which never carries "#plan": the buyer landed at the top of a long page and it looked as if the button did nothing.
+     */
+    private function refusePlan(ServerRequestInterface $request, Page $page, string $plan, string $why): ResponseInterface
+    {
+        $refusal = new ValidationException(['plan' => [$why]], ['plan' => $plan]);
+        if (Request::expectsJson($request)) {
+            throw $refusal; // a script gets the validation answer (422)
+        }
+        $session = app(Store::class);
+        $session->flash('errors', $refusal->errors);
+        $session->flash('old', $refusal->input);
+        return Response::redirect($this->editUrl($page, 'plan'), 303);
+    }
+
     private function online(PaymentGateway $gateway): bool
     {
         return $gateway instanceof OnlineGateway && $gateway->onlineConfigured();
