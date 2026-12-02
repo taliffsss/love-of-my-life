@@ -174,8 +174,10 @@ final class OrdersTest extends TestCase
     {
         $this->page->forceFill(['layout' => 'storybook'])->save();
         $url = '/dashboard/pages/' . $this->page->slug . '/orders';
-        $this->submit('POST', $url, ['plan' => 'sweet', 'period' => 'month']);
+        $refused = $this->submit('POST', $url, ['plan' => 'sweet', 'period' => 'month']);
         $this->assertSame(0, Order::query()->count(), 'Sweet does not include the Storybook');
+        $this->assertSame(303, $refused->getStatusCode());
+        $this->assertSame('/dashboard/pages/' . $this->page->slug . '#plan', $refused->getHeaderLine('Location'), 'back at the plans, where the reason is: the top of the editor looked as if nothing had happened');
         $html = (string) $this->get('/dashboard/pages/' . $this->page->slug)->getBody();
         $this->assertStringContainsString('Your page uses the Storybook template, which comes with Sweetheart and Forever.', $html);
 
@@ -183,6 +185,64 @@ final class OrdersTest extends TestCase
         $this->page->forceFill(['layout' => 'envelope'])->save();
         $this->buy('sweet', 'year');
         $this->assertSame(2, Order::query()->count());
+    }
+
+    public function testEveryRefusedPlanLeadsBackToThePlansWithTheReason(): void
+    {
+        $this->page->forceFill(['plan' => 'sweetheart', 'expires_at' => '2099-01-01 00:00:00'])->save();
+        $url = '/dashboard/pages/' . $this->page->slug . '/orders';
+
+        // the browser's Referer never carries the #plan, so the address comes from the app
+        $refused = $this->form('POST', $url, ['_token' => $this->csrf('/'), 'plan' => 'sweet', 'period' => 'month'], ['Referer' => 'https://love.test/dashboard/pages/' . $this->page->slug]);
+        $this->assertSame('/dashboard/pages/' . $this->page->slug . '#plan', $refused->getHeaderLine('Location'));
+        $this->assertStringContainsString('That plan cannot be bought for this page.', (string) $this->get('/dashboard/pages/' . $this->page->slug)->getBody());
+
+        // a script still gets the validation answer, not a redirect
+        $json = $this->ajax('POST', $url, ['plan' => 'sweet', 'period' => 'month']);
+        $this->assertSame(422, $json->getStatusCode());
+        $this->assertSame(['That plan cannot be bought for this page.'], $this->decode($json)['errors']['plan']);
+        $this->assertSame(0, Order::query()->count());
+    }
+
+    /**
+     * Every offer, from every state a page can be in, for a normal account and an administrator, with a template Sweet includes and one it does not.
+     * Either an order page opens, or the buyer is back at the plans with the reason: never a silent return to the top of the editor.
+     */
+    public function testEveryOfferEitherOpensAnOrderOrSaysWhyNot(): void
+    {
+        $this->useFakeCheckout();
+        $offers = [['sweet', 'month'], ['sweet', 'year'], ['sweetheart', 'month'], ['sweetheart', 'year'], ['forever', 'once']];
+        // what the page's current plan still lets one buy: upgrades, and renewing a plan that runs out
+        $buyable = ['free' => ['sweet', 'sweetheart', 'forever'], 'sweet' => ['sweet', 'sweetheart', 'forever'], 'sweetheart' => ['sweetheart', 'forever'], 'forever' => []];
+        $states = [['free', null], ['sweet', '2099-01-01 00:00:00'], ['sweet', '2020-01-01 00:00:00'], ['sweetheart', '2099-01-01 00:00:00'], ['sweetheart', '2020-01-01 00:00:00'], ['forever', null]];
+        $admin = $this->makeUser('admin@example.com');
+        $admin->forceFill(['is_admin' => true])->save();
+
+        foreach (['member' => $this->owner, 'administrator' => $admin] as $who => $user) {
+            $this->cookies = [];
+            $this->signIn($user);
+            foreach ($states as [$current, $expires]) {
+                foreach (['classic' => true, 'christmas' => false] as $layout => $inSweet) {
+                    $page = $this->makePage($user, ['plan' => $current, 'expires_at' => $expires, 'layout' => $layout, 'published_at' => $current === 'free' ? null : '2026-01-01 00:00:00']);
+                    $plansHere = '/dashboard/pages/' . $page->slug . '#plan';
+                    foreach ($offers as [$plan, $period]) {
+                        $case = "{$who}, page on {$current}" . ($expires === '2020-01-01 00:00:00' ? ' (expired)' : '') . ", {$layout} template, buying {$plan}/{$period}";
+                        $response = $this->submit('POST', '/dashboard/pages/' . $page->slug . '/orders', ['plan' => $plan, 'period' => $period]);
+                        $to = $response->getHeaderLine('Location');
+                        $this->assertSame(303, $response->getStatusCode(), $case);
+                        if (in_array($plan, $buyable[$current], true) && ($plan !== 'sweet' || $inSweet)) {
+                            $this->assertMatchesRegularExpression('#^/dashboard/orders/LM-[A-Z0-9]{4}-[A-Z0-9]{4}$#', $to, "{$case}: the order page opens");
+                            $this->assertSame(200, $this->get($to)->getStatusCode(), $case);
+                            continue;
+                        }
+                        $this->assertSame($plansHere, $to, "{$case}: back at the plans");
+                        $why = in_array($plan, $buyable[$current], true) ? 'Your page uses the Christmas template, which comes with Sweetheart and Forever.' : 'That plan cannot be bought for this page.';
+                        $this->assertStringContainsString($why, (string) $this->get('/dashboard/pages/' . $page->slug)->getBody(), "{$case}: and told why");
+                    }
+                }
+            }
+        }
+        $this->assertSame(2 * 36, Order::query()->count(), 'one order for each offer that can be bought, and none for the rest');
     }
 
     public function testAnotherOwnersOrderIsInvisible(): void
