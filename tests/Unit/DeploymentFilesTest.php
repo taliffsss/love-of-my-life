@@ -198,13 +198,23 @@ final class DeploymentFilesTest extends TestCase
         }
     }
 
-    public function testTheVercelEnvironmentExampleUsesADedicatedDatabaseUser(): void
+    public function testTheVercelEnvironmentExampleUsesSupabaseThroughTheSessionPooler(): void
     {
         $example = $this->file('deploy/.env.vercel.example');
         $this->assertMatchesRegularExpression('/^SESSION_DRIVER=database$/m', $example);
         $this->assertMatchesRegularExpression('/^DB_CONNECTION=pgsql$/m', $example);
-        $this->assertMatchesRegularExpression('/^DB_USERNAME=$/m', $example, 'left empty: the app gets its own user, never doadmin');
+        $this->assertMatchesRegularExpression('/^DB_HOST=aws-N-ap-southeast-1\.pooler\.supabase\.com$/m', $example, 'the pooler, in Singapore');
+        $this->assertMatchesRegularExpression('/^DB_PORT=5432$/m', $example, 'session mode, not the transaction pooler (6543)');
+        $this->assertMatchesRegularExpression('/^DB_USERNAME=postgres\.<project ref>$/m', $example);
+        $this->assertMatchesRegularExpression('/^DB_PASSWORD=$/m', $example, 'no secret in the example');
         $this->assertDoesNotMatchRegularExpression('/^(ADMIN_PASSWORD|QA_PASSWORD)=./m', $example);
-        $this->assertStringContainsString('never doadmin', $example);
+    }
+
+    public function testTheEnvironmentPushRefusesWhatCannotWorkOnVercel(): void
+    {
+        $script = $this->file('bin/vercel-env-push.sh');
+        foreach (['DB_CONNECTION must be pgsql', 'doadmin or postgres', 'db.*.supabase.co', 'port 6543', 'SESSION_DRIVER must be database', 'outside the repository'] as $guard) {
+            $this->assertStringContainsString($guard, $script, $guard);
+        }
     }
 }
