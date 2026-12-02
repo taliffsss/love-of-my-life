@@ -169,13 +169,39 @@ final class DeploymentFilesTest extends TestCase
         $this->assertMatchesRegularExpression('/LOG_CHANNEL=stderr/', $dockerfile);
     }
 
-    public function testTheVercelStartRunsNoMigrationsAndTouchesNoDatabase(): void
+    public function testTheVercelStartMigratesAndMakesTheAccountsThroughTheLockedBootstrap(): void
     {
         $entrypoint = $this->withoutComments($this->file('docker/vercel/entrypoint.sh'));
-        $this->assertStringNotContainsString('naluz migrate', $entrypoint, 'copies start together and many times a day: migrations are run by hand');
-        $this->assertStringNotContainsString('ensure-admin', $entrypoint);
         $this->assertStringContainsString('APP_KEY', $entrypoint);
-        $this->assertStringContainsString('exec supervisord', $entrypoint);
+        $this->assertStringContainsString('php bin/vercel-bootstrap.php', $entrypoint);
+        $this->assertLessThan(strpos($entrypoint, 'chown -R www-data:www-data storage'), strpos($entrypoint, 'php bin/vercel-bootstrap.php'), 'what it writes is handed to php-fpm');
+        $this->assertLessThan(strpos($entrypoint, 'exec supervisord'), strpos($entrypoint, 'php bin/vercel-bootstrap.php'), 'before the site serves');
+        $this->assertStringNotContainsString('naluz migrate', $entrypoint, 'only through the bootstrap, which takes the lock');
+        $this->assertMatchesRegularExpression('/RUN_MIGRATIONS=true/', $this->file('Dockerfile.vercel'));
+    }
+
+    public function testTheVercelBootstrapRunsTheServersStartUpStepsOneContainerAtATime(): void
+    {
+        $script = $this->file('bin/vercel-bootstrap.php');
+        $lock = strpos($script, 'pg_try_advisory_lock');
+        $migrate = strpos($script, "\$run('naluz migrate')");
+        $this->assertNotFalse($lock);
+        $this->assertNotFalse($migrate);
+        $this->assertLessThan($migrate, $lock, 'the lock is taken before anything runs');
+        foreach (["'ADMIN' => 'bin/ensure-admin.php'", "'QA' => 'bin/ensure-qa.php'", 'RUN_MIGRATIONS', "getenv('DB_HOST')", 'pg_advisory_unlock'] as $part) {
+            $this->assertStringContainsString($part, $script, $part);
+        }
+        // the same scripts the server runs at start
+        $server = $this->file('deploy/entrypoint.sh');
+        foreach (['php naluz migrate', 'php bin/ensure-admin.php', 'php bin/ensure-qa.php'] as $step) {
+            $this->assertStringContainsString($step, $server);
+        }
+    }
+
+    public function testTheDigitalOceanTokenNeverReachesVercel(): void
+    {
+        $this->assertMatchesRegularExpression('/^skip=" DO_AUTH_TOKEN /m', $this->file('bin/vercel-env-push.sh'));
+        $this->assertDoesNotMatchRegularExpression('/^DO_AUTH_TOKEN=/m', $this->file('deploy/.env.vercel.example'));
     }
 
     public function testNginxOnVercelTakesTheVisitorFromTheLastForwardedAddress(): void

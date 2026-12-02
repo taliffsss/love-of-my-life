@@ -49,8 +49,8 @@ esac
 [ -n "$(value_of APP_KEY)" ] || { echo "refusing: APP_KEY is empty (use the server's, or payment data cannot be read)." >&2; exit 2; }
 [ "$(value_of SESSION_DRIVER)" = "database" ] || { echo "refusing: SESSION_DRIVER must be database." >&2; exit 2; }
 
-# the server's start-up work that the Vercel image does not do
-skip=" ADMIN_EMAIL ADMIN_PASSWORD QA_EMAIL QA_PASSWORD RUN_MIGRATIONS DB_DATABASE_FILE "
+# names that must not reach the project: a DigitalOcean API token is for the operator's machine, never for the running app
+skip=" DO_AUTH_TOKEN DB_DATABASE_FILE "
 
 count=0
 while IFS= read -r name; do

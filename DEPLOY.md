@@ -136,7 +136,9 @@ The same app can run on Vercel instead of the server. Vercel has no PHP runtime,
 A Vercel container keeps nothing: it starts on a request, stops after about 5 minutes without traffic, and several can run at once. So on
 Vercel the database is a **Supabase PostgreSQL** project in Singapore (`ap-southeast-1`), sessions are in that database
 (`SESSION_DRIVER=database`, the `sessions` table, `app/Support/DatabaseSessionHandler.php`), photos are in Spaces, logs go to the container
-log, and nothing runs at start-up (migrations are run by hand). The file-session default of the server is unchanged.
+log. As on the server, every container start runs the pending migrations and creates the administrator and the QA account when their variables
+are set (`bin/vercel-bootstrap.php`, under a PostgreSQL advisory lock so that only one container does it at a time). The file-session default of
+the server is unchanged.
 
 ### What the free plans mean
 
@@ -159,8 +161,10 @@ log, and nothing runs at start-up (migrations are run by hand). The file-session
 
 1. **Supabase** (dashboard → the project): Project Settings → Database → reset the database password (keep it only in the env file of step 3), then
    Connect → **Session pooler**: note the host (`aws-N-ap-southeast-1.pooler.supabase.com`), port `5432` and the user `postgres.<project ref>`.
-2. **Create the tables**, once, from your machine. The image has no `.env`, so nothing local leaks in. This runs every migration, including
-   `sessions` and the security one. Keep the connection in a file **outside this repository** (`~/lom-db.env`, `chmod 600`, values without quotes:
+2. **The tables are created by the first start** after the variables of step 3 are in place: every migration, including `sessions` and the security
+   one, then the administrator (`ADMIN_EMAIL`, `ADMIN_PASSWORD`) and the QA account (`QA_EMAIL`, `QA_PASSWORD`), each only when no account has
+   that e-mail yet. To do it by hand instead (for example before the first deploy; `RUN_MIGRATIONS=false` turns the automatic migrations off):
+   the image has no `.env`, so nothing local leaks in. Keep the connection in a file **outside this repository** (`~/lom-db.env`, `chmod 600`, values without quotes:
    `APP_KEY`, `DB_CONNECTION=pgsql`, `DB_HOST=<pooler host>`, `DB_PORT=5432`, `DB_DATABASE=postgres`, `DB_USERNAME=postgres.<project ref>`,
    `DB_PASSWORD`), so the password is not in the shell history or the process list:
    ```bash
@@ -201,7 +205,7 @@ while nobody can write to the old site. Plan about an hour; the site is down for
      -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
      -c 'GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role' -c 'GRANT ALL ON SCHEMA public TO postgres, service_role' -f ~/lom.sql
    ```
-   This replaces the test tables of step 2 above (and the administrator made there). Then run `naluz migrate` of step 2 again: the dump already holds the server's migrations,
+   This replaces the test tables (and the accounts made there). Then redeploy (the next start migrates) or run `naluz migrate` of step 2 by hand: the dump already holds the server's migrations,
    so only `sessions` and the security migration run. Check Supabase → Advisors → Security shows nothing, and the row counts of `users`, `pages`, `orders`
    match DigitalOcean's. Delete `~/lom.sql` (it holds every account's data).
    The copied administrator keeps its old password. To set a known one without the e-mailed code, put `NEW_PASSWORD=<12+ characters>` in `~/lom-db.env` and run

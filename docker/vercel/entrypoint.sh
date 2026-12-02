@@ -1,6 +1,7 @@
 #!/bin/sh
-# Start-up for the Vercel image (Dockerfile.vercel). Unlike deploy/entrypoint.sh it touches no database: the container may start many times
-# a day and several copies may start together, so migrations are run by hand (php naluz migrate) and the administrator already exists.
+# Start-up for the Vercel image (Dockerfile.vercel). Like deploy/entrypoint.sh it runs the pending migrations and creates the administrator and
+# the QA account when their variables are set, but through bin/vercel-bootstrap.php: containers start many times a day and several at once,
+# so a database lock lets only one do it at a time.
 set -e
 
 echo "Starting Love of My Life (NaluzPHP) on Vercel..."
@@ -12,6 +13,11 @@ fi
 
 cd /var/www/html
 mkdir -p storage/app storage/cache storage/logs storage/sessions storage/nosql
+
+# Migrations, then the administrator and the QA account. A failed migration stops the start (set -e).
+php bin/vercel-bootstrap.php
+
+# after the bootstrap: anything it wrote under storage/ must be writable by php-fpm
 chown -R www-data:www-data storage
 chmod -R 775 storage
 
