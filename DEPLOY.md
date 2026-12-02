@@ -160,14 +160,15 @@ log, and nothing runs at start-up (migrations are run by hand). The file-session
 1. **Supabase** (dashboard → the project): Project Settings → Database → reset the database password (keep it only in the env file of step 3), then
    Connect → **Session pooler**: note the host (`aws-N-ap-southeast-1.pooler.supabase.com`), port `5432` and the user `postgres.<project ref>`.
 2. **Create the tables**, once, from your machine. The image has no `.env`, so nothing local leaks in. This runs every migration, including
-   `sessions` and the security one:
+   `sessions` and the security one. Keep the connection in a file **outside this repository** (`~/lom-db.env`, `chmod 600`, values without quotes:
+   `APP_KEY`, `DB_CONNECTION=pgsql`, `DB_HOST=<pooler host>`, `DB_PORT=5432`, `DB_DATABASE=postgres`, `DB_USERNAME=postgres.<project ref>`,
+   `DB_PASSWORD`), so the password is not in the shell history or the process list:
    ```bash
    docker build -f Dockerfile.vercel -t lom-vercel:local .
-   docker run --rm -e APP_KEY=base64:x -e DB_CONNECTION=pgsql -e DB_HOST=<pooler host> -e DB_PORT=5432 -e DB_DATABASE=postgres \
-     -e DB_USERNAME='postgres.<project ref>' -e DB_PASSWORD='<password>' --entrypoint php lom-vercel:local naluz migrate
+   docker run --rm --env-file ~/lom-db.env --entrypoint php lom-vercel:local naluz migrate
    ```
-   An empty database has no administrator: create it once with `ADMIN_EMAIL` and `ADMIN_PASSWORD` added to that `docker run` and
-   `--entrypoint php lom-vercel:local bin/ensure-admin.php`.
+   An empty database has no administrator: add `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12+ characters) to that file and run it once with
+   `--entrypoint php lom-vercel:local bin/ensure-admin.php`. It only ever creates the account; one that exists is left as it is.
 3. **Environment variables.** Copy the server's `deploy/.env.production` to a file **outside this repository**, change it as in
    `deploy/.env.vercel.example` (the Supabase connection, `SESSION_DRIVER=database`, `APP_URL` = the project's `https://<project>.vercel.app` until the
    domain moves), then:
@@ -200,9 +201,13 @@ while nobody can write to the old site. Plan about an hour; the site is down for
      -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
      -c 'GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role' -c 'GRANT ALL ON SCHEMA public TO postgres, service_role' -f ~/lom.sql
    ```
-   This replaces the test tables of step 2 above. Then run the `docker run ... naluz migrate` of step 2 again: the dump already holds the server's migrations,
+   This replaces the test tables of step 2 above (and the administrator made there). Then run `naluz migrate` of step 2 again: the dump already holds the server's migrations,
    so only `sessions` and the security migration run. Check Supabase → Advisors → Security shows nothing, and the row counts of `users`, `pages`, `orders`
    match DigitalOcean's. Delete `~/lom.sql` (it holds every account's data).
+   The copied administrator keeps its old password. To set a known one without the e-mailed code, put `NEW_PASSWORD=<12+ characters>` in `~/lom-db.env` and run
+   `docker run --rm --env-file ~/lom-db.env --entrypoint php lom-vercel:local bin/reset-password.php <admin e-mail>`
+   (on the server: `docker exec -e NEW_PASSWORD=... $(docker ps -q -f name=loveofmylife_web) php bin/reset-password.php <e-mail>`). Only that account's password
+   changes (and a pending "forgot password" code is cleared); it never creates an account, and sessions already signed in stay signed in. Change it after signing in.
 4. Set `APP_URL=https://loveofmylife.love` in the Vercel production variables, `vercel deploy --prod`, then
    `vercel domains add loveofmylife.love love-of-my-life` and `vercel domains add www.loveofmylife.love love-of-my-life`.
 5. DNS: point `loveofmylife.love` and `www` at Vercel as `vercel domains inspect` says (with Vercel's nameservers: delete the temporary `A` record that
