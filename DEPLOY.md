@@ -128,50 +128,48 @@ After editing `.env.production`, run `docker stack deploy` again: Swarm copies t
 - Rollback: deploy the previous image. 3.0's migrations only add tables, so 2.x ignores them; but 2.x does not know about
   accounts or pages, so anything made in the dashboard is invisible until you roll forward again.
 
-## Vercel (free Hobby plan, Singapore)
+## Vercel (free Hobby plan) with Supabase (free plan), both in Singapore
 
 The same app can run on Vercel instead of the server. Vercel has no PHP runtime, so it runs the container image of `Dockerfile.vercel`
 (nginx + PHP-FPM, port 80) as a Function in **Singapore (`sin1`, set in `vercel.json`)**. The server image (`Dockerfile`, `deploy/`) is not touched.
 
 A Vercel container keeps nothing: it starts on a request, stops after about 5 minutes without traffic, and several can run at once. So on
-Vercel the database is the server's **DigitalOcean PostgreSQL** (`saas_loveofmylife`, no data moves), sessions are in that database
+Vercel the database is a **Supabase PostgreSQL** project in Singapore (`ap-southeast-1`), sessions are in that database
 (`SESSION_DRIVER=database`, the `sessions` table, `app/Support/DatabaseSessionHandler.php`), photos are in Spaces, logs go to the container
 log, and nothing runs at start-up (migrations are run by hand). The file-session default of the server is unchanged.
 
-### What the Hobby plan means
+### What the free plans mean
 
-- **One region** (`sin1`), **no fixed outgoing IP**: DigitalOcean's trusted sources cannot name Vercel, so the database accepts any address (SSL on,
-  password as the protection, hence the dedicated user in step 1). With Vercel Pro and Static IPs you would allow only those and close it again.
-- **Request bodies up to 4.5 MB** (tested: 6 MB gets `413 FUNCTION_PAYLOAD_TOO_LARGE` from Vercel). Photos are resized in the browser (2200 px
-  JPEG) and sent one per request, so they are normally far below it. The 10 MiB limit in the app is unchanged.
+- **Vercel Hobby: one region** (`sin1`). **Request bodies up to 4.5 MB** (tested: 6 MB gets `413 FUNCTION_PAYLOAD_TOO_LARGE` from Vercel). Photos are
+  resized in the browser (2200 px JPEG) and sent one per request, so they are normally far below it. The 10 MiB limit in the app is unchanged.
 - **Hobby is for personal, non-commercial use** (Vercel's terms, as understood: confirm them). Move to Pro before taking real payments.
+- **Supabase free plan** (as understood: confirm in the dashboard): 500 MB of database, and a project with no activity for about a week is
+  **paused**, which takes the site down until someone restores it. A live site's traffic normally keeps it awake.
+- **Connect through the session pooler**, never the direct address: `db.<ref>.supabase.co` is IPv6-only on the free plan and Vercel may not reach it.
+  Session mode (port 5432) keeps prepared statements working; the transaction pooler (port 6543) is not used. `bin/vercel-env-push.sh` refuses both.
+- **Supabase publishes tables through its REST API.** Migration `2026_12_02_000021_secure_tables_on_supabase.php` takes that access away
+  (row level security on, no access for `anon` and `authenticated`, also for tables made later by the same role); it does nothing on any other
+  database. A table added by a later migration is closed by those default privileges too, but its row level security stays off until you switch it on
+  (`ALTER TABLE <table> ENABLE ROW LEVEL SECURITY`): check Supabase → Advisors → Security after every migration. You can also turn the Data API off in
+  Project Settings.
 - A request after a quiet spell waits while a container starts. Rate-limit counters are per container (the file cache), not shared.
 - Never connect the GitHub repository to the Vercel project: every push would deploy. Deploy with the CLI (`vercel deploy`).
 
 ### One-time setup
 
-1. **DigitalOcean database** (dashboard → Databases → `saas_loveofmylife`):
-   - Add a user for the app, e.g. `lom_app`, and give it only what the app uses. As `doadmin`, in `saas_loveofmylife`:
-     ```sql
-     GRANT CONNECT ON DATABASE saas_loveofmylife TO lom_app;
-     GRANT USAGE ON SCHEMA public TO lom_app;
-     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lom_app;
-     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO lom_app;
-     ALTER DEFAULT PRIVILEGES FOR ROLE doadmin IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lom_app;
-     ALTER DEFAULT PRIVILEGES FOR ROLE doadmin IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO lom_app;
-     ```
-   - Settings → Trusted sources: remove the restriction (Hobby has no fixed IP). Keep "Require SSL".
-   - Rotate `doadmin`'s password **after the server is off** (the server uses it; rotating first would stop the site), or update the server's
-     `.env.production` and redeploy it at the same moment.
-2. **Create the `sessions` table**, once, as `doadmin` from your machine (the server ignores the table; `lom_app` has no right to create tables).
-   The image has no `.env`, so nothing local leaks in:
+1. **Supabase** (dashboard → the project): Project Settings → Database → reset the database password (keep it only in the env file of step 3), then
+   Connect → **Session pooler**: note the host (`aws-N-ap-southeast-1.pooler.supabase.com`), port `5432` and the user `postgres.<project ref>`.
+2. **Create the tables**, once, from your machine. The image has no `.env`, so nothing local leaks in. This runs every migration, including
+   `sessions` and the security one:
    ```bash
    docker build -f Dockerfile.vercel -t lom-vercel:local .
-   docker run --rm -e APP_KEY=base64:x -e DB_CONNECTION=pgsql -e DB_HOST=<host> -e DB_PORT=25060 -e DB_DATABASE=saas_loveofmylife \
-     -e DB_USERNAME=doadmin -e DB_PASSWORD='<password>' --entrypoint php lom-vercel:local naluz migrate
+   docker run --rm -e APP_KEY=base64:x -e DB_CONNECTION=pgsql -e DB_HOST=<pooler host> -e DB_PORT=5432 -e DB_DATABASE=postgres \
+     -e DB_USERNAME='postgres.<project ref>' -e DB_PASSWORD='<password>' --entrypoint php lom-vercel:local naluz migrate
    ```
+   An empty database has no administrator: create it once with `ADMIN_EMAIL` and `ADMIN_PASSWORD` added to that `docker run` and
+   `--entrypoint php lom-vercel:local bin/ensure-admin.php`.
 3. **Environment variables.** Copy the server's `deploy/.env.production` to a file **outside this repository**, change it as in
-   `deploy/.env.vercel.example` (the dedicated user, `SESSION_DRIVER=database`, `APP_URL` = the project's `https://<project>.vercel.app` until the
+   `deploy/.env.vercel.example` (the Supabase connection, `SESSION_DRIVER=database`, `APP_URL` = the project's `https://<project>.vercel.app` until the
    domain moves), then:
    ```bash
    bin/vercel-env-push.sh ~/lom-vercel.env production --dry-run     # names only, nothing is sent
@@ -185,22 +183,37 @@ log, and nothing runs at start-up (migrations are run by hand). The file-session
    vercel curl /api/ping -- -i      # 200, and x-vercel-id starts with sin1::sin1::
    ```
    Until a domain is added the site is only on the `vercel.app` address, behind Vercel's own sign-in. Try sign-up, sign-in, the dashboard, a page's
-   unlock and a photo upload there. The server keeps serving everything meanwhile.
+   unlock and a photo upload there. This database is empty and separate: the server and its DigitalOcean database keep serving everyone meanwhile.
 
-### Moving the domain, and turning the server off
+### Moving the data, the domain, and turning the server off
 
-Both sites use the same database, so there is no freeze. Everyone is signed out once (sessions move from files to the database).
+The Supabase database starts empty. The accounts, pages and orders are in the server's DigitalOcean PostgreSQL, so they are copied **once, at the switch**,
+while nobody can write to the old site. Plan about an hour; the site is down for the copy only.
 
-1. A day before: lower the TTL of the `loveofmylife.love` and `www` records at DigitalOcean DNS (e.g. to 60 s).
-2. Set `APP_URL=https://loveofmylife.love` in the Vercel production variables, `vercel deploy --prod`, then
+1. A day before: lower the TTL of the `loveofmylife.love` and `www` records (e.g. 60 s). Have your IP in the DigitalOcean database's Trusted
+   sources (Settings → Trusted sources) and the `doadmin` connection string at hand.
+2. **Stop writes:** `ssh prod-rrm 'docker service scale loveofmylife_web=0'`. The site is now down.
+3. **Copy** (`pg_dump` must be at least the DigitalOcean server's version):
+   ```bash
+   pg_dump "postgresql://doadmin@<do host>:25060/saas_loveofmylife?sslmode=require" --schema=public --no-owner --no-privileges > ~/lom.sql
+   psql "<supabase session pooler string>" -v ON_ERROR_STOP=1 \
+     -c 'DROP SCHEMA public CASCADE' -c 'CREATE SCHEMA public' \
+     -c 'GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role' -c 'GRANT ALL ON SCHEMA public TO postgres, service_role' -f ~/lom.sql
+   ```
+   This replaces the test tables of step 2 above. Then run the `docker run ... naluz migrate` of step 2 again: the dump already holds the server's migrations,
+   so only `sessions` and the security migration run. Check Supabase → Advisors → Security shows nothing, and the row counts of `users`, `pages`, `orders`
+   match DigitalOcean's. Delete `~/lom.sql` (it holds every account's data).
+4. Set `APP_URL=https://loveofmylife.love` in the Vercel production variables, `vercel deploy --prod`, then
    `vercel domains add loveofmylife.love love-of-my-life` and `vercel domains add www.loveofmylife.love love-of-my-life`.
-3. DigitalOcean DNS: `A` for `loveofmylife.love` → the address Vercel shows (76.76.21.21), `CNAME` for `www` → `cname.vercel-dns.com.`. Leave the `MX` and
-   `TXT` records alone (mail). Vercel issues the certificate; `www` is sent to the bare domain by `vercel.json`, as Traefik does on the server.
-4. Check `https://loveofmylife.love/api/ping` (200, `x-vercel-id` `sin1`), then the sign-in and an order page.
-5. Turn the server off, keeping everything for a way back: `ssh prod-rrm 'docker service scale loveofmylife_web=0'` (the stack and the
-   `lom_storage` volume stay), and set the GitHub variable `AUTO_DEPLOY` to `false` so a version tag no longer deploys there.
-   The cron jobs of the server (`bin/empty-trash.php`, see Notes above) stop with it: the photo trash is then emptied by nobody until a new job is set up.
-6. **Back to the server:** `docker service scale loveofmylife_web=1`, point the `A` record back at `152.42.252.125`, `AUTO_DEPLOY=true`.
+5. DNS: point `loveofmylife.love` and `www` at Vercel as `vercel domains inspect` says (with Vercel's nameservers: delete the temporary `A` record that
+   points at the server). Leave the `MX`, `TXT`, `send` and `resend._domainkey` records alone (mail). Vercel issues the certificate; `www` is sent to the
+   bare domain by `vercel.json`, as Traefik does on the server.
+6. Check `https://loveofmylife.love/api/ping` (200, `x-vercel-id` `sin1`), then the sign-in and an order page. Everyone is signed out once.
+7. Set the GitHub variable `AUTO_DEPLOY` to `false` so a version tag no longer deploys to the server. The server's cron jobs (`bin/empty-trash.php`,
+   see Notes above) stopped with it: the photo trash is then emptied by nobody until a new job is set up. Keep the DigitalOcean database as the backup
+   until you are sure.
+8. **Back to the server:** `docker service scale loveofmylife_web=1`, point the `A` record back at `152.42.252.125`, `AUTO_DEPLOY=true`. Anything written on
+   Vercel after the switch is only in Supabase: copy it back the same way first, or accept losing it.
 
 ## Moving the original site into the product
 

@@ -8,8 +8,8 @@
 # a process list or in the terminal; names that look secret (KEY, SECRET, PASSWORD, TOKEN, DSN) are stored as Vercel "sensitive" variables,
 # which nobody can read back from the dashboard.
 #
-# It refuses a file that would put the app on SQLite or on a database's all-powerful account (doadmin, postgres): Vercel containers keep
-# no files, and DEPLOY.md asks for a dedicated database user.
+# It refuses a file that would put the app on SQLite, on a database's all-powerful account (doadmin, postgres), on Supabase's direct address
+# (IPv6-only on the free plan) or on its transaction pooler (port 6543): Vercel containers keep no files, and DEPLOY.md uses the session pooler.
 set -euo pipefail
 
 file="${1:-}"
@@ -39,8 +39,13 @@ value_of() {
 
 [ "$(value_of DB_CONNECTION)" = "pgsql" ] || { echo "refusing: DB_CONNECTION must be pgsql (SQLite cannot live in a Vercel container)." >&2; exit 2; }
 case "$(value_of DB_USERNAME)" in
-  ""|doadmin|postgres) echo "refusing: DB_USERNAME must be a dedicated user for this app, not doadmin or postgres." >&2; exit 2 ;;
+  ""|doadmin|postgres) echo "refusing: DB_USERNAME must name this app's own login (Supabase: postgres.<project ref>), not doadmin or postgres." >&2; exit 2 ;;
 esac
+case "$(value_of DB_HOST)" in
+  ""|127.0.0.1|localhost) echo "refusing: DB_HOST is empty or local." >&2; exit 2 ;;
+  db.*.supabase.co) echo "refusing: db.<ref>.supabase.co is IPv6-only on the free plan: use the session pooler host (aws-N-<region>.pooler.supabase.com)." >&2; exit 2 ;;
+esac
+[ "$(value_of DB_PORT)" != "6543" ] || { echo "refusing: port 6543 is Supabase's transaction pooler; use the session pooler, port 5432." >&2; exit 2; }
 [ -n "$(value_of APP_KEY)" ] || { echo "refusing: APP_KEY is empty (use the server's, or payment data cannot be read)." >&2; exit 2; }
 [ "$(value_of SESSION_DRIVER)" = "database" ] || { echo "refusing: SESSION_DRIVER must be database." >&2; exit 2; }
 
