@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Providers;
 
 use App\Services\Billing;
+use App\Support\DatabaseSessionHandler;
 use App\Support\ErrorReporting;
 use App\Support\ReportingExceptionHandler;
 use App\Support\SentryLogger;
@@ -42,6 +43,14 @@ final class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        // SESSION_DRIVER=database: sessions in the `sessions` table (hosts that keep no files between requests, such as Vercel).
+        // Any other value is left to the framework (file, redis, array), exactly as before.
+        if (config('session.driver') === 'database') {
+            $this->app->singleton(Store::class, fn ($c) => new Store(new DatabaseSessionHandler(
+                $c->make(Connection::class),
+                (int) $c->make(Repository::class)->get('session.lifetime', 7200),
+            )));
+        }
         // the framework's handler, plus a report of every server error to Sentry (when SENTRY_DSN is set)
         $this->app->bind(ExceptionHandler::class, fn ($c) => new ReportingExceptionHandler(
             $c->make(Repository::class),

@@ -131,4 +131,80 @@ final class DeploymentFilesTest extends TestCase
             $this->assertDoesNotMatchRegularExpression($static, $uri, "{$uri} would be answered by nginx, not the app");
         }
     }
+    // ------------------------------------------------------------------ Vercel (free Hobby plan, Singapore)
+
+    private function withoutComments(string $text): string
+    {
+        return (string) preg_replace('/^\s*#.*$/m', '', $text);
+    }
+
+    public function testVercelRunsInOneRegionSingapore(): void
+    {
+        $config = json_decode($this->file('vercel.json'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(['sin1'], $config['regions'], 'Singapore, and only one region: the Hobby plan allows no more');
+    }
+
+    /** The server's Traefik sends www.loveofmylife.love to the bare domain with a 301 (docker-stack.yml); Vercel does the same, so the search engines still see one site. */
+    public function testVercelKeepsTheWwwToApexRedirect(): void
+    {
+        $config = json_decode($this->file('vercel.json'), true, 512, JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $config['redirects']);
+        $redirect = $config['redirects'][0];
+        $this->assertSame([['type' => 'host', 'value' => 'www.loveofmylife.love']], $redirect['has']);
+        $this->assertSame('https://loveofmylife.love/$1', $redirect['destination']);
+        $this->assertTrue($redirect['permanent']);
+        $this->assertStringContainsString('loveofmylife-www-redirect.redirectregex.permanent=true', $this->file('deploy/docker-stack.yml'), 'the server redirects the same way');
+    }
+
+    public function testTheVercelImageKeepsNothingInTheContainer(): void
+    {
+        $dockerfile = $this->file('Dockerfile.vercel');
+        $this->assertDoesNotMatchRegularExpression('/^\s*HEALTHCHECK\b/mi', $dockerfile);
+        $this->assertStringContainsString('pdo_pgsql', $dockerfile);
+        $this->assertStringContainsString('EXPOSE 80', $dockerfile, 'Vercel sends traffic to port 80');
+        $this->assertStringContainsString('COPY docker/nginx/vercel.conf', $dockerfile);
+        $this->assertStringContainsString('COPY docker/vercel/entrypoint.sh /entrypoint.sh', $dockerfile);
+        $this->assertMatchesRegularExpression('/SESSION_DRIVER=database/', $dockerfile, 'sessions in the database by default');
+        $this->assertMatchesRegularExpression('/DB_CONNECTION=pgsql/', $dockerfile, 'never SQLite');
+        $this->assertMatchesRegularExpression('/LOG_CHANNEL=stderr/', $dockerfile);
+    }
+
+    public function testTheVercelStartRunsNoMigrationsAndTouchesNoDatabase(): void
+    {
+        $entrypoint = $this->withoutComments($this->file('docker/vercel/entrypoint.sh'));
+        $this->assertStringNotContainsString('naluz migrate', $entrypoint, 'copies start together and many times a day: migrations are run by hand');
+        $this->assertStringNotContainsString('ensure-admin', $entrypoint);
+        $this->assertStringContainsString('APP_KEY', $entrypoint);
+        $this->assertStringContainsString('exec supervisord', $entrypoint);
+    }
+
+    public function testNginxOnVercelTakesTheVisitorFromTheLastForwardedAddress(): void
+    {
+        $nginx = $this->file('docker/nginx/vercel.conf');
+        $this->assertStringContainsString('real_ip_header X-Forwarded-For;', $nginx);
+        $this->assertStringContainsString('real_ip_recursive off;', $nginx, 'the last entry is the one Vercel adds: a forged header cannot choose it');
+        $this->assertStringContainsString('set_real_ip_from 0.0.0.0/0;', $nginx);
+        $this->assertStringContainsString('access_log /dev/stdout;', $nginx);
+        // everything except the real_ip block is the server's file
+        $strip = static fn (string $conf): string => (string) preg_replace('/^\s*(#.*|set_real_ip_from .*|real_ip_recursive .*)$\n?/m', '', $conf);
+        $this->assertSame($strip($this->file('docker/nginx/default.conf')), $strip($nginx));
+    }
+
+    public function testVercelNeverUploadsSecretsOrTheBuildOnlyFiles(): void
+    {
+        $ignore = $this->file('.vercelignore');
+        foreach (['.env', '.env.*', 'vendor', 'marketing', '.marketing-output', 'storage/database.sqlite', 'public/storage'] as $path) {
+            $this->assertMatchesRegularExpression('/^' . preg_quote($path, '/') . '$/m', $ignore, $path);
+        }
+    }
+
+    public function testTheVercelEnvironmentExampleUsesADedicatedDatabaseUser(): void
+    {
+        $example = $this->file('deploy/.env.vercel.example');
+        $this->assertMatchesRegularExpression('/^SESSION_DRIVER=database$/m', $example);
+        $this->assertMatchesRegularExpression('/^DB_CONNECTION=pgsql$/m', $example);
+        $this->assertMatchesRegularExpression('/^DB_USERNAME=$/m', $example, 'left empty: the app gets its own user, never doadmin');
+        $this->assertDoesNotMatchRegularExpression('/^(ADMIN_PASSWORD|QA_PASSWORD)=./m', $example);
+        $this->assertStringContainsString('never doadmin', $example);
+    }
 }

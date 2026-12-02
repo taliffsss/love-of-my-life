@@ -128,6 +128,80 @@ After editing `.env.production`, run `docker stack deploy` again: Swarm copies t
 - Rollback: deploy the previous image. 3.0's migrations only add tables, so 2.x ignores them; but 2.x does not know about
   accounts or pages, so anything made in the dashboard is invisible until you roll forward again.
 
+## Vercel (free Hobby plan, Singapore)
+
+The same app can run on Vercel instead of the server. Vercel has no PHP runtime, so it runs the container image of `Dockerfile.vercel`
+(nginx + PHP-FPM, port 80) as a Function in **Singapore (`sin1`, set in `vercel.json`)**. The server image (`Dockerfile`, `deploy/`) is not touched.
+
+A Vercel container keeps nothing: it starts on a request, stops after about 5 minutes without traffic, and several can run at once. So on
+Vercel the database is the server's **DigitalOcean PostgreSQL** (`saas_loveofmylife`, no data moves), sessions are in that database
+(`SESSION_DRIVER=database`, the `sessions` table, `app/Support/DatabaseSessionHandler.php`), photos are in Spaces, logs go to the container
+log, and nothing runs at start-up (migrations are run by hand). The file-session default of the server is unchanged.
+
+### What the Hobby plan means
+
+- **One region** (`sin1`), **no fixed outgoing IP**: DigitalOcean's trusted sources cannot name Vercel, so the database accepts any address (SSL on,
+  password as the protection, hence the dedicated user in step 1). With Vercel Pro and Static IPs you would allow only those and close it again.
+- **Request bodies up to 4.5 MB** (tested: 6 MB gets `413 FUNCTION_PAYLOAD_TOO_LARGE` from Vercel). Photos are resized in the browser (2200 px
+  JPEG) and sent one per request, so they are normally far below it. The 10 MiB limit in the app is unchanged.
+- **Hobby is for personal, non-commercial use** (Vercel's terms, as understood: confirm them). Move to Pro before taking real payments.
+- A request after a quiet spell waits while a container starts. Rate-limit counters are per container (the file cache), not shared.
+- Never connect the GitHub repository to the Vercel project: every push would deploy. Deploy with the CLI (`vercel deploy`).
+
+### One-time setup
+
+1. **DigitalOcean database** (dashboard → Databases → `saas_loveofmylife`):
+   - Add a user for the app, e.g. `lom_app`, and give it only what the app uses. As `doadmin`, in `saas_loveofmylife`:
+     ```sql
+     GRANT CONNECT ON DATABASE saas_loveofmylife TO lom_app;
+     GRANT USAGE ON SCHEMA public TO lom_app;
+     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lom_app;
+     GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO lom_app;
+     ALTER DEFAULT PRIVILEGES FOR ROLE doadmin IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO lom_app;
+     ALTER DEFAULT PRIVILEGES FOR ROLE doadmin IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO lom_app;
+     ```
+   - Settings → Trusted sources: remove the restriction (Hobby has no fixed IP). Keep "Require SSL".
+   - Rotate `doadmin`'s password **after the server is off** (the server uses it; rotating first would stop the site), or update the server's
+     `.env.production` and redeploy it at the same moment.
+2. **Create the `sessions` table**, once, as `doadmin` from your machine (the server ignores the table; `lom_app` has no right to create tables).
+   The image has no `.env`, so nothing local leaks in:
+   ```bash
+   docker build -f Dockerfile.vercel -t lom-vercel:local .
+   docker run --rm -e APP_KEY=base64:x -e DB_CONNECTION=pgsql -e DB_HOST=<host> -e DB_PORT=25060 -e DB_DATABASE=saas_loveofmylife \
+     -e DB_USERNAME=doadmin -e DB_PASSWORD='<password>' --entrypoint php lom-vercel:local naluz migrate
+   ```
+3. **Environment variables.** Copy the server's `deploy/.env.production` to a file **outside this repository**, change it as in
+   `deploy/.env.vercel.example` (the dedicated user, `SESSION_DRIVER=database`, `APP_URL` = the project's `https://<project>.vercel.app` until the
+   domain moves), then:
+   ```bash
+   bin/vercel-env-push.sh ~/lom-vercel.env production --dry-run     # names only, nothing is sent
+   bin/vercel-env-push.sh ~/lom-vercel.env production               # values go in on stdin, never printed; secrets are "sensitive"
+   rm ~/lom-vercel.env
+   ```
+   `APP_KEY` must be the server's: payment data is sealed with it.
+4. **Deploy and check** (the project is `love-of-my-life`; `vercel link` once per machine):
+   ```bash
+   vercel deploy --prod
+   vercel curl /api/ping -- -i      # 200, and x-vercel-id starts with sin1::sin1::
+   ```
+   Until a domain is added the site is only on the `vercel.app` address, behind Vercel's own sign-in. Try sign-up, sign-in, the dashboard, a page's
+   unlock and a photo upload there. The server keeps serving everything meanwhile.
+
+### Moving the domain, and turning the server off
+
+Both sites use the same database, so there is no freeze. Everyone is signed out once (sessions move from files to the database).
+
+1. A day before: lower the TTL of the `loveofmylife.love` and `www` records at DigitalOcean DNS (e.g. to 60 s).
+2. Set `APP_URL=https://loveofmylife.love` in the Vercel production variables, `vercel deploy --prod`, then
+   `vercel domains add loveofmylife.love love-of-my-life` and `vercel domains add www.loveofmylife.love love-of-my-life`.
+3. DigitalOcean DNS: `A` for `loveofmylife.love` → the address Vercel shows (76.76.21.21), `CNAME` for `www` → `cname.vercel-dns.com.`. Leave the `MX` and
+   `TXT` records alone (mail). Vercel issues the certificate; `www` is sent to the bare domain by `vercel.json`, as Traefik does on the server.
+4. Check `https://loveofmylife.love/api/ping` (200, `x-vercel-id` `sin1`), then the sign-in and an order page.
+5. Turn the server off, keeping everything for a way back: `ssh prod-rrm 'docker service scale loveofmylife_web=0'` (the stack and the
+   `lom_storage` volume stay), and set the GitHub variable `AUTO_DEPLOY` to `false` so a version tag no longer deploys there.
+   The cron jobs of the server (`bin/empty-trash.php`, see Notes above) stop with it: the photo trash is then emptied by nobody until a new job is set up.
+6. **Back to the server:** `docker service scale loveofmylife_web=1`, point the `A` record back at `152.42.252.125`, `AUTO_DEPLOY=true`.
+
 ## Moving the original site into the product
 
 The old single page (letter, song, photos, the `yam` answer) becomes a Forever page owned by your account and keeps its
