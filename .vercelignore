@@ -1,0 +1,42 @@
+# Files `vercel deploy` must not upload (the Hobby plan takes at most 100 MB of source). The image is built on Vercel from Dockerfile.vercel,
+# which runs `composer install` itself, so vendor/ is not needed either. Secrets never leave this machine: the project's environment
+# variables are set with `vercel env add` (see DEPLOY.md, "Vercel").
+.git
+.github
+.githooks
+.idea
+.vscode
+.DS_Store
+
+# secrets and local settings
+.env
+.env.*
+!.env.example
+
+# built on Vercel / not part of the app
+vendor
+tests
+.phpunit.cache
+.phpunit.result.cache
+phpunit.xml.dist
+phpcs.xml.dist
+
+# local data
+storage/database.sqlite
+storage/backups
+storage/logs
+storage/cache
+storage/sessions
+storage/nosql
+storage/app/*.json
+storage/app/letters
+public/storage
+
+# the server's files and the marketing and research material
+deploy
+docker-compose.yml
+marketing
+.marketing-output
+graphify-out
+docs
+qa-videos-love-of-my-life

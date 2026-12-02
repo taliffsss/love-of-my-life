@@ -19,3 +19,5 @@
 /marketing/out/
 /marketing/**/__pycache__/
 .marketing-output/
+.vercel
+.env.local
