@@ -7,7 +7,8 @@
 #   - sessions are in that database (SESSION_DRIVER=database),
 #   - photos are in Spaces (SPACES_*),
 #   - logs go to the container log (LOG_CHANNEL=stderr),
-#   - migrations are run by hand (php naluz migrate), never at start.
+#   - every start runs the pending migrations and the account scripts under a database lock (bin/vercel-bootstrap.php; RUN_MIGRATIONS=false
+#     skips the migrations).
 # The server image (Dockerfile) is untouched; DEPLOY.md, "Vercel", has the steps and the environment variables.
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -57,6 +58,7 @@ ENV APP_ENV=production \
     SESSION_DRIVER=database \
     SESSION_SECURE=true \
     DB_CONNECTION=pgsql \
+    RUN_MIGRATIONS=true \
     SUBDOMAINS_ENABLED=false
 
 # Vercel sends traffic to port 80 (the default; PORT is not set).
