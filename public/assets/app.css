@@ -51,6 +51,13 @@ body:not(.lp) { font-size: 16px; font-optical-sizing: auto; }
 .topbar .who { color: rgba(255, 244, 248, .6); }
 .topbar .btn-ghost { color: #fff4f8; border-color: rgba(255, 255, 255, .22); }
 .topbar .btn-ghost:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+/* the phone menu is part of the bar, so it is midnight in both appearances */
+.topbar .app-menu summary { color: #fff4f8; background: transparent; border-color: rgba(255, 255, 255, .22); }
+.topbar .app-menu summary:hover, .topbar .app-menu[open] summary { background: rgba(255, 255, 255, .1); }
+.topbar .app-menu-panel { background: #1d1024; border-color: rgba(255, 255, 255, .14); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+.topbar .app-menu nav a, .topbar .app-menu button { color: #fff4f8; }
+.topbar .app-menu nav a:hover, .topbar .app-menu button:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+.topbar .app-menu form { border-top-color: rgba(255, 255, 255, .14); }
 .topbar :focus-visible { box-shadow: 0 0 0 3px rgba(233, 207, 154, .55); }
 
 /* ---------- type and controls ---------- */

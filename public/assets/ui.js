@@ -25,6 +25,25 @@ for (const btn of $$("[data-copy]")) {
   });
 }
 
+// ---------- app bar: the phone menu closes on a tap outside it, on Escape and when focus leaves it (it opens and closes without script) ----------
+{
+  const menu = $(".app-menu");
+  if (menu) {
+    // pointerdown, not click: iOS Safari sends no click to the document for a tap on plain text
+    document.addEventListener("pointerdown", (e) => {
+      if (!menu.contains(e.target)) menu.open = false;
+    });
+    menu.addEventListener("focusout", (e) => {
+      if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !menu.open) return;
+      menu.open = false;
+      $("summary", menu).focus();
+    });
+  }
+}
+
 // ---------- landing header: transparent over the dark hero, dark text once a light section is under it ----------
 {
   const nav = $(".hero-nav");
