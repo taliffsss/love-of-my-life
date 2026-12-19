@@ -73,7 +73,7 @@
             @include('partials.pay-methods')
           </details>
           @else
-          @if ($order->method !== null)<div class="notice notice-warn">That payment was not completed. Choose how to pay below.</div>@endif
+          @if ($tried)<div class="notice notice-warn">That payment was not completed. Choose how to pay below.</div>@endif
           @include('partials.pay-methods')
           @endif
         @elseif ($canFakePay)

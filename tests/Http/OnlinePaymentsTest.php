@@ -27,6 +27,7 @@ use Psr\Http\Message\ResponseInterface;
 final class OnlinePaymentsTest extends TestCase
 {
     private const WEBHOOK_SECRET = 'whsec_online';
+    private const ALL_WALLETS = ['gcash', 'paymaya', 'grab_pay', 'shopee_pay'];
 
     private User $owner;
     private Page $page;
@@ -42,9 +43,10 @@ final class OnlinePaymentsTest extends TestCase
     }
 
     /** @param list<GuzzleResponse> $answers */
-    private function usePayMongo(array $answers = [], bool $subscriptions = false, bool $cards = true, bool $ewallet = true): void
+    private function usePayMongo(array $answers = [], bool $subscriptions = false, bool $cards = true, bool $ewallet = true, array $wallets = ['gcash', 'paymaya']): void
     {
         $this->app->make(Repository::class)->set('saas.payments.paymongo.ewallet', $ewallet);
+        $this->app->make(Repository::class)->set('saas.payments.paymongo.wallets', $wallets);
         $this->app->make(Repository::class)->set('saas.payments.paymongo.cards', $cards);
         $this->history = []; // the calls made through this gateway from now on
         $stack = HandlerStack::create(new MockHandler($answers));
@@ -168,7 +170,7 @@ final class OnlinePaymentsTest extends TestCase
         $order = $this->buy();
         $html = (string) $this->get('/dashboard/orders/' . $order->reference)->getBody();
 
-        foreach (['GCash', 'PayMaya', 'QR Ph', 'Credit card', 'Mastercard'] as $label) {
+        foreach (['GCash', 'Maya', 'QR Ph', 'Credit card', 'Mastercard'] as $label) {
             $this->assertStringContainsString('<b>' . $label . '</b>', $html);
         }
         $this->assertSame(5, substr_count($html, 'class="pay-tile"'), 'one square tile each');
@@ -192,14 +194,15 @@ final class OnlinePaymentsTest extends TestCase
     {
         $this->usePayMongo([], false);
         $html = (string) $this->get('/dashboard/orders/' . $this->buy()->reference)->getBody();
-        $this->assertStringContainsString('you will get a reminder and approve each payment with GCash', $html);
-        $this->assertStringContainsString('approve each payment with your card', $html);
+        $this->assertStringContainsString('the renewal is waiting in your dashboard for you to approve with GCash. We do not send a reminder yet.', $html);
+        $this->assertStringNotContainsString('you will get a reminder', $html);
+        $this->assertStringContainsString('for you to approve with your card', $html);
         $this->assertStringNotContainsString('Renews automatically', $html);
 
         $this->usePayMongo([], true);
         $html = (string) $this->get('/dashboard/orders/' . $this->buy()->reference)->getBody();
-        $this->assertStringContainsString('approve each payment with GCash', $html, 'GCash cannot be charged by itself, whatever is enabled');
-        $this->assertSame(3, substr_count($html, 'Renews automatically every month. Cancel any time in your account.'), 'PayMaya and the two card forms');
+        $this->assertStringContainsString('for you to approve with GCash', $html, 'GCash cannot be charged by itself, whatever is enabled');
+        $this->assertSame(3, substr_count($html, 'Renews automatically every month. Cancel any time in your account.'), 'Maya and the two card forms');
     }
 
     public function testAPlanBoughtOnceIsOneTimeEverywhere(): void
@@ -352,7 +355,7 @@ final class OnlinePaymentsTest extends TestCase
         $order = $this->buy();
         $html = (string) $this->get('/dashboard/orders/' . $order->reference)->getBody();
 
-        foreach (['GCash', 'PayMaya', 'QR Ph'] as $label) {
+        foreach (['GCash', 'Maya', 'QR Ph'] as $label) {
             $this->assertStringContainsString('<b>' . $label . '</b>', $html);
         }
         $this->assertStringNotContainsString('Credit card', $html);
@@ -364,19 +367,19 @@ final class OnlinePaymentsTest extends TestCase
 
     public function testGCashAndPayMayaAreHiddenAndRefusedUntilTheyAreSwitchedOn(): void
     {
-        $this->usePayMongo($this->qrAnswers(), false, false, false);
+        $this->usePayMongo($this->qrAnswers(), false, false, false, self::ALL_WALLETS);
         $order = $this->buy();
         $html = (string) $this->get('/dashboard/orders/' . $order->reference)->getBody();
 
         $this->assertSame(1, substr_count($html, 'class="pay-tile"'), 'QR Ph is the only way to pay');
         $this->assertStringContainsString('<b>QR Ph</b>', $html);
-        foreach (['GCash', 'PayMaya', 'Credit card', 'Mastercard'] as $label) {
+        foreach (['GCash', 'Maya', 'GrabPay', 'ShopeePay', 'Credit card', 'Mastercard'] as $label) {
             $this->assertStringNotContainsString('<b>' . $label . '</b>', $html);
         }
         $this->assertStringNotContainsString('name="phone"', $html);
 
         // the routes are closed too, not just the tiles
-        foreach (['gcash', 'paymaya'] as $method) {
+        foreach (self::ALL_WALLETS as $method) {
             $this->pay($order, ['method' => $method, 'phone' => '09171234567']);
         }
         $this->assertSame([], $this->history, 'PayMongo is never asked for an e-wallet while it is off');
@@ -901,5 +904,333 @@ final class OnlinePaymentsTest extends TestCase
         $this->payManualSubscription();
         $this->submit('DELETE', '/dashboard/pages/' . $this->page->slug, ['confirm' => 'delete']);
         $this->assertSame('ended', Subscription::query()->first()->status);
+    }
+
+    // ---- the four wallets ----
+
+    private function orderStatus(Order $order): array
+    {
+        return $this->decode($this->get('/dashboard/orders/' . $order->reference . '/status'));
+    }
+
+    private function intentState(string $intent, string $status): GuzzleResponse
+    {
+        return $this->answer(['data' => ['id' => $intent, 'attributes' => ['status' => $status, 'amount' => 35000, 'currency' => 'PHP']]]);
+    }
+
+    private function orderPage(Order $order): string
+    {
+        return (string) $this->get('/dashboard/orders/' . $order->reference)->getBody();
+    }
+
+    public function testEveryWalletThatIsSwitchedOnHasItsOwnTileLogoAndForm(): void
+    {
+        $this->usePayMongo([], false, false, true, self::ALL_WALLETS);
+        $html = $this->orderPage($this->buy());
+
+        foreach (['GCash' => 'gcash', 'Maya' => 'paymaya', 'GrabPay' => 'grab_pay', 'ShopeePay' => 'shopee_pay'] as $label => $method) {
+            $this->assertStringContainsString('<b>' . $label . '</b>', $html);
+            $this->assertStringContainsString('pay-logo-' . $method . '"', $html);
+            $this->assertStringContainsString('<input type="hidden" name="method" value="' . $method . '" />', $html);
+        }
+        $this->assertSame(5, substr_count($html, 'class="pay-tile"'), 'four wallets and QR Ph');
+        $this->assertSame(4, substr_count($html, 'name="phone"'));
+        $this->assertStringNotContainsString('VISA', $html, 'a wallet never wears the card mark');
+    }
+
+    public function testGrabPayAndShopeePayStayOffUntilTheyAreListed(): void
+    {
+        $this->assertSame(['gcash', 'paymaya'], config('saas.payments.paymongo.wallets'), 'a deploy does not switch a new wallet on by itself');
+        $this->usePayMongo($this->walletAnswers(), false, false);
+        $order = $this->buy();
+        $html = $this->orderPage($order);
+        $this->assertStringNotContainsString('GrabPay', $html);
+        $this->assertStringNotContainsString('ShopeePay', $html);
+
+        foreach (['grab_pay', 'shopee_pay'] as $method) {
+            $this->pay($order, ['method' => $method, 'phone' => '09171234567']);
+        }
+        $this->assertSame([], $this->history, 'PayMongo is never asked for a wallet that is off');
+        $this->assertStringContainsString('Choose GCash, Maya or QR Ph.', $this->orderPage($order));
+    }
+
+    /** @return array<string,array{string}> */
+    public static function newWallets(): array
+    {
+        return ['GrabPay' => ['grab_pay'], 'ShopeePay' => ['shopee_pay']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('newWallets')]
+    public function testANewWalletIsStartedApprovedAndRenewedByHandLikeGCash(string $method): void
+    {
+        $this->usePayMongo($this->walletAnswers('pi_w'), true, false, true, self::ALL_WALLETS);
+        $order = $this->buy();
+        $response = $this->pay($order, ['method' => $method, 'phone' => '09171234567', 'billing' => 'subscription']);
+
+        $this->assertSame('/dashboard/orders/' . $order->reference . '?go=1', $response->getHeaderLine('Location'));
+        $this->assertSame([['POST', '/v1/payment_intents'], ['POST', '/v1/payment_methods'], ['POST', '/v1/payment_intents/pi_w/attach']], $this->calls(), 'no PayMongo subscription: it cannot charge this wallet by itself');
+        $this->assertSame([$method], json_decode((string) $this->history[0]['request']->getBody(), true)['data']['attributes']['payment_method_allowed']);
+        $this->assertSame($method, json_decode((string) $this->history[1]['request']->getBody(), true)['data']['attributes']['type']);
+
+        $this->paidWebhook('pi_w', 35000);
+        $this->assertSame([Order::PAID, $method], [$this->fresh($order)->status, $this->fresh($order)->method]);
+        $sub = Subscription::query()->first();
+        $this->assertSame([$method, 'manual'], [$sub->method, $sub->mode]);
+    }
+
+    /** @return array<string,array{string,int}> */
+    public static function approvalWindows(): array
+    {
+        return ['GCash 4 hours' => ['gcash', 4 * 3600], 'Maya 30 minutes' => ['paymaya', 30 * 60], 'GrabPay 15 minutes' => ['grab_pay', 15 * 60], 'ShopeePay 20 minutes' => ['shopee_pay', 20 * 60]];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('approvalWindows')]
+    public function testEachWalletIsWaitedForAsLongAsItAllows(string $method, int $seconds): void
+    {
+        $this->usePayMongo($this->walletAnswers(), false, false, true, self::ALL_WALLETS);
+        $order = $this->buy();
+        $before = time();
+        $this->pay($order, ['method' => $method, 'phone' => '09171234567']);
+
+        $expires = PaymentAttempt::query()->where('order_id', $order->id)->first()->expires_at->getTimestamp();
+        $this->assertEqualsWithDelta($before + $seconds, $expires, 5);
+    }
+
+    public function testADeclinedWalletPaymentGivesWayToTheChoicesAtOnce(): void
+    {
+        $this->usePayMongo([...$this->walletAnswers(), $this->intentState('pi_1', 'awaiting_payment_method')]);
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567']);
+
+        $seen = $this->orderStatus($order);
+        $this->assertSame([false, false], [$seen['paid'], $seen['live']]);
+        $html = $this->orderPage($order);
+        $this->assertStringContainsString('That payment was not completed', $html);
+        $this->assertStringNotContainsString('id="order-wait"', $html);
+    }
+
+    public function testAWalletStillWaitingForApprovalIsStillWaitedFor(): void
+    {
+        $this->usePayMongo([...$this->walletAnswers(), $this->intentState('pi_1', 'awaiting_next_action')]);
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567']);
+        $this->assertTrue($this->orderStatus($order)['live']);
+    }
+
+    public function testACardStillBeingEnteredIsNotTakenForDeclined(): void
+    {
+        $this->usePayMongo([...$this->cardAnswers('pi_c'), $this->intentState('pi_c', 'awaiting_payment_method')]);
+        $order = $this->buy();
+        $this->card($order);
+        $this->assertTrue($this->orderStatus($order)['live'], 'a card is attached by the browser, so the payment has no method yet');
+    }
+
+    public function testAnOrderNothingWasTriedOnDoesNotSayAPaymentFailed(): void
+    {
+        $this->usePayMongo($this->walletAnswers('pi_g1'));
+        $first = $this->payManualSubscription();
+        $this->freshPage()->forceFill(['expires_at' => gmdate('Y-m-d H:i:s', time() + 2 * 86400)])->save();
+        $this->app->make(Subscriptions::class)->createDueRenewals();
+        $renewal = Order::query()->where('subscription_id', $first->subscription_id)->where('status', 'pending')->first();
+
+        $this->assertStringNotContainsString('was not completed', $this->orderPage($renewal));
+    }
+
+    // ---- paid twice ----
+
+    private function makeAdmin(): User
+    {
+        $admin = new User();
+        $admin->forceFill(['name' => 'Boss', 'email' => 'boss@example.com', 'password' => 'correct horse', 'is_admin' => true, 'email_verified_at' => new \DateTimeImmutable()])->save();
+        return $admin;
+    }
+
+    private function signInAsAdmin(): void
+    {
+        $this->makeAdmin();
+        $this->cookies = [];
+        $this->signIn(User::query()->where('email', 'boss@example.com')->first());
+    }
+
+    /** One order, two wallets started, both approved. */
+    private function payTwice(): Order
+    {
+        $this->usePayMongo([...$this->walletAnswers('pi_first'), ...$this->walletAnswers('pi_second')], false, false, true, self::ALL_WALLETS);
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'grab_pay', 'phone' => '09171234567', 'billing' => 'one_time']);
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567', 'billing' => 'one_time']);
+        $this->paidWebhook('pi_first', 35000);
+        $this->paidWebhook('pi_second', 35000);
+        return $order;
+    }
+
+    public function testASecondPaymentOfAPaidOrderIsFlaggedForTheAdmin(): void
+    {
+        $order = $this->payTwice();
+        $expires = $this->freshPage()->expires_at;
+        $this->assertSame([Order::PAID, 'pi_first'], [$this->fresh($order)->status, $this->fresh($order)->provider_ref]);
+        $this->assertNotNull($expires);
+
+        $extra = PaymentAttempt::withProviderRef('paymongo', 'pi_second');
+        $this->assertNotNull($extra->extra_paid_at);
+        $this->assertNull(PaymentAttempt::withProviderRef('paymongo', 'pi_first')->extra_paid_at);
+
+        $this->signInAsAdmin();
+        $html = (string) $this->get('/admin/payments')->getBody();
+        $this->assertStringContainsString('Paid twice', $html);
+        $this->assertStringContainsString($order->reference, $html);
+        $this->assertStringContainsString('pi_second', $html);
+        $this->assertStringContainsString('owner@example.com', $html);
+    }
+
+    public function testTheSamePaymentDeliveredTwiceIsNotFlagged(): void
+    {
+        $this->usePayMongo($this->walletAnswers());
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567']);
+        $this->paidWebhook('pi_1', 35000);
+        $this->paidWebhook('pi_1', 35000);
+
+        $this->assertNull(PaymentAttempt::withProviderRef('paymongo', 'pi_1')->extra_paid_at);
+        $this->signInAsAdmin();
+        $this->assertStringNotContainsString('Paid twice', (string) $this->get('/admin/payments')->getBody());
+    }
+
+    public function testTheAdminMarksASecondPaymentRefunded(): void
+    {
+        $this->payTwice();
+        $id = PaymentAttempt::withProviderRef('paymongo', 'pi_second')->id;
+
+        // the customer cannot clear it
+        $this->assertSame(404, $this->submit('POST', '/admin/payments/extra/' . $id . '/refunded')->getStatusCode());
+        $this->assertNull(PaymentAttempt::withProviderRef('paymongo', 'pi_second')->extra_resolved_at);
+
+        $this->signInAsAdmin();
+        $response = $this->submit('POST', '/admin/payments/extra/' . $id . '/refunded');
+        $this->assertSame('/admin/payments', $response->getHeaderLine('Location'));
+        $this->assertNotNull(PaymentAttempt::withProviderRef('paymongo', 'pi_second')->extra_resolved_at);
+        $this->assertStringNotContainsString('Paid twice', (string) $this->get('/admin/payments')->getBody());
+        // an id that was never flagged is not an extra payment
+        $first = PaymentAttempt::withProviderRef('paymongo', 'pi_first')->id;
+        $this->assertSame(404, $this->submit('POST', '/admin/payments/extra/' . $first . '/refunded')->getStatusCode());
+    }
+
+    /** A Maya subscription is started, the customer pays with GCash instead, then approves the Maya one as well. */
+    private function payTwiceWithAnOpenMayaSubscription(GuzzleResponse $stopAnswer): void
+    {
+        $this->usePayMongo([...$this->subscriptionAnswers('paymaya'), ...$this->walletAnswers('pi_g'), $stopAnswer], true);
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'paymaya', 'phone' => '09171234567', 'billing' => 'subscription']);
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567', 'billing' => 'one_time']);
+        $this->paidWebhook('pi_g', 35000);
+        $this->paidWebhook('pi_s1', 35000);
+    }
+
+    public function testTheSubscriptionBehindASecondPaymentIsStoppedSoItDoesNotChargeAgain(): void
+    {
+        $this->payTwiceWithAnOpenMayaSubscription($this->answer(['data' => ['id' => 'sub_1', 'attributes' => ['status' => 'cancelled']]]));
+
+        $this->assertContains(['DELETE', '/v1/subscriptions/sub_1'], $this->calls());
+        $this->signInAsAdmin();
+        $html = (string) $this->get('/admin/payments')->getBody();
+        $this->assertStringContainsString('pi_s1', $html);
+        $this->assertStringNotContainsString('sub_1', $html, 'nothing left to stop by hand');
+    }
+
+    public function testASubscriptionThatCouldNotBeStoppedIsNamedForTheAdmin(): void
+    {
+        $this->payTwiceWithAnOpenMayaSubscription($this->answer(['errors' => []], 500));
+
+        $this->assertNotNull(PaymentAttempt::withProviderRef('paymongo', 'pi_s1')->extra_paid_at, 'still listed');
+        $this->signInAsAdmin();
+        $this->assertStringContainsString('Also cancel subscription sub_1 in PayMongo', (string) $this->get('/admin/payments')->getBody());
+    }
+
+    /** The order is paid (by an earlier payment's webhook) while PayMongo is still being asked to start the next one. */
+    private function paidWhileStarting(GuzzleResponse $answer, int &$orderId): \Closure
+    {
+        return function () use ($answer, &$orderId): GuzzleResponse {
+            $this->app->make(\App\Services\Billing::class)->markPaid(Order::query()->withoutCache()->find($orderId), 'paymongo', 'pi_first');
+            return $answer;
+        };
+    }
+
+    public function testAPaymentStartedAsTheOrderWasPaidIsStillSeenAsASecondPayment(): void
+    {
+        $orderId = 0;
+        $second = $this->walletAnswers('pi_second');
+        $second[0] = $this->paidWhileStarting($second[0], $orderId);
+        $this->usePayMongo([...$this->walletAnswers('pi_first'), ...$second]);
+        $order = $this->buy();
+        $orderId = $order->id;
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567', 'billing' => 'one_time']);
+        $this->pay($order, ['method' => 'paymaya', 'phone' => '09171234567', 'billing' => 'one_time']);
+
+        $paid = $this->fresh($order);
+        $this->assertSame([Order::PAID, 'pi_first', 'gcash'], [$paid->status, $paid->provider_ref, $paid->method], 'the paid order keeps what paid it');
+        $this->paidWebhook('pi_second', 35000);
+        $this->assertNotNull(PaymentAttempt::withProviderRef('paymongo', 'pi_second')->extra_paid_at);
+    }
+
+    public function testACardIsNotChargedForAnOrderThatWasJustPaid(): void
+    {
+        $orderId = 0;
+        $card = $this->cardAnswers('pi_c');
+        $card[0] = $this->paidWhileStarting($card[0], $orderId);
+        $this->usePayMongo([...$this->walletAnswers('pi_first'), ...$card]);
+        $order = $this->buy();
+        $orderId = $order->id;
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567', 'billing' => 'one_time']);
+        $response = $this->card($order);
+
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertArrayNotHasKey('client_key', $this->decode($response), 'without it the browser cannot charge the card');
+    }
+
+    public function testMoneyPaidForACancelledOrderIsListedForRefund(): void
+    {
+        $this->usePayMongo($this->walletAnswers());
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567']);
+        $this->app->make(\App\Services\Billing::class)->markCancelled($this->fresh($order));
+
+        $this->assertSame(['cancelled', false], [$this->orderStatus($order)['status'], $this->orderStatus($order)['live']], 'an open page stops offering the wallet');
+        $this->paidWebhook('pi_1', 35000);
+
+        $this->assertNotNull(PaymentAttempt::withProviderRef('paymongo', 'pi_1')->extra_paid_at);
+        $this->signInAsAdmin();
+        $html = (string) $this->get('/admin/payments')->getBody();
+        $this->assertStringContainsString('Payments to refund', $html);
+        $this->assertStringContainsString('Order was cancelled', $html);
+        $this->assertStringContainsString($order->reference, $html);
+    }
+
+    public function testTheStatusCheckDoesNotAskAboutOlderPaymentsThatHaveRunOut(): void
+    {
+        $this->usePayMongo([...$this->walletAnswers('pi_old'), ...$this->walletAnswers('pi_new'), $this->intentState('pi_new', 'awaiting_next_action'), $this->intentState('pi_old', 'awaiting_next_action')]);
+        $order = $this->buy();
+        $this->pay($order, ['method' => 'gcash', 'phone' => '09171234567']);
+        PaymentAttempt::withProviderRef('paymongo', 'pi_old')->forceFill(['expires_at' => '2020-01-01 00:00:00'])->save();
+        $this->pay($order, ['method' => 'paymaya', 'phone' => '09171234567']);
+
+        $this->orderStatus($order);
+        $asked = array_values(array_filter($this->calls(), static fn (array $c): bool => $c[0] === 'GET'));
+        $this->assertSame([['GET', '/v1/payment_intents/pi_new']], $asked);
+    }
+
+    public function testWalletNamesInTheSettingAreReadForgivingly(): void
+    {
+        $this->usePayMongo([], false, false, true, ['GCash', ' maya', 'GrabPay', 'shopeepay', 'nonsense']);
+        $html = $this->orderPage($this->buy());
+        $this->assertSame(5, substr_count($html, 'class="pay-tile"'));
+    }
+
+    public function testTheEditorPromisesNoReminderForARenewalApprovedByHand(): void
+    {
+        $this->usePayMongo($this->walletAnswers('pi_g1'));
+        $this->payManualSubscription();
+        $html = (string) $this->get('/dashboard/pages/' . $this->page->slug)->getBody();
+        $this->assertStringNotContainsString('A reminder appears', $html);
+        $this->assertStringContainsString('the renewal is waiting here', $html);
     }
 }

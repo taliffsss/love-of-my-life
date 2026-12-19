@@ -324,7 +324,7 @@
           <div class="notice notice-brand sub-box">
             <div class="stack" style="--gap:6px">
               <strong>Subscribed: {{ $plans[$subscription->plan]['name'] ?? $subscription->plan }}, renews {{ ['month' => 'every month', 'year' => 'every year'][$subscription->period] ?? 'each period' }}</strong>
-              <span class="small">Paid by {{ \App\Models\Order::METHODS[$subscription->method] ?? $subscription->method }}. @if ($subscription->mode === 'auto')It renews automatically: the payment provider charges you each time.@else A reminder appears here and on your dashboard {{ \App\Services\Subscriptions::LEAD_DAYS }} days before it is due, and you approve each payment.@endif</span>
+              <span class="small">Paid by {{ \App\Models\Order::METHODS[$subscription->method] ?? $subscription->method }}. @if ($subscription->mode === 'auto')It renews automatically: the payment provider charges you each time.@else From {{ \App\Services\Subscriptions::LEAD_DAYS }} days before it ends, the renewal is waiting here and on your dashboard for you to approve. We do not send a reminder yet.@endif</span>
               @if ($renewal !== null)
               <a class="btn btn-primary btn-sm" href="/dashboard/orders/{{ $renewal->reference }}" style="width:fit-content">Renewal due: pay {{ \App\Services\Plans::money($renewal->amount, $renewal->currency) }}</a>
               @endif

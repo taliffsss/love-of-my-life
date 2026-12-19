@@ -23,6 +23,35 @@
     </div>
   </section>
 
+  @if (count($extras) > 0)
+  <section class="card table-wrap" aria-labelledby="extra-title" style="margin-bottom:18px">
+    <div style="padding:16px 18px 0">
+      <h2 id="extra-title" style="margin:0 0 6px">Payments to refund</h2>
+      <p class="muted small">These customers paid and got nothing for it: the order was already paid, or had been cancelled. Refund the payment in your PayMongo dashboard (it is described “Order” and the reference below), then mark it here.</p>
+    </div>
+    <table class="table">
+      <thead><tr><th>Order</th><th>Customer</th><th class="num">Refund</th><th>Payment to refund</th><th>Date</th><th></th></tr></thead>
+      <tbody>
+        @foreach ($extras as $x)
+        <tr>
+          <td>{{ $x['reference'] }}<br><span class="small muted">{{ $x['why'] }}</span></td>
+          <td>{{ $x['email'] }}</td>
+          <td class="num">{{ $money($x['amount'], $x['currency']) }}</td>
+          <td>{{ $x['method'] }}<br><span class="small muted">{{ $x['provider_ref'] }}</span>@if ($x['subscription_ref'] !== '')<br><strong class="small">Also cancel subscription {{ $x['subscription_ref'] }} in PayMongo.</strong>@endif</td>
+          <td>{{ \App\Support\Time::show($x['paid_at'], 'M j, Y g:i A') }}</td>
+          <td class="actions">
+            <form method="post" action="/admin/payments/extra/{{ $x['id'] }}/refunded" data-confirm="Mark this as refunded? Refund it in PayMongo first: this button sends no money.">
+              @csrf
+              <button class="btn btn-secondary btn-sm" type="submit">Mark as refunded</button>
+            </form>
+          </td>
+        </tr>
+        @endforeach
+      </tbody>
+    </table>
+  </section>
+  @endif
+
   <form class="card admin-filter" method="get" action="/admin/payments">
     <div class="field"><label for="q">Reference or e-mail</label><input class="input" id="q" name="q" type="search" maxlength="100" value="{{ $filters['q'] }}" /></div>
     <div class="field"><label for="status">Status</label>

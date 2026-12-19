@@ -36,6 +36,11 @@ final class OrdersController
 {
     use OwnsPages;
 
+    /** How long a payment is waited for, in seconds: each wallet's own time to approve it (docs.paymongo.com, E-wallets). */
+    private const APPROVAL_SECONDS = [Order::GCASH => 4 * 3600, Order::PAYMAYA => 30 * 60, Order::GRABPAY => 15 * 60, Order::SHOPEEPAY => 20 * 60];
+    /** The same for QR Ph and cards. */
+    private const OTHER_SECONDS = 20 * 60;
+
     public function store(string $slug, ServerRequestInterface $request, Auth $auth, Plans $plans, Billing $billing, PaymentGateway $gateway): ResponseInterface
     {
         $page = $this->ownedPage($auth, $slug);
@@ -62,7 +67,7 @@ final class OrdersController
             $order = $billing->createOrder((int) $auth->id(), $page, $plan, $period, $gateway->name());
         }
         if ($this->online($gateway)) {
-            // GCash, PayMaya and cards: the order page asks how to pay, and the form of the chosen way opens under it
+            // e-wallets, QR Ph and cards: the order page asks how to pay, and the form of the chosen way opens under it
             return Response::redirect('/dashboard/orders/' . $order->reference, 303);
         }
         return $this->checkout($gateway, $order, $this->editUrl($page, 'plan'));
@@ -70,7 +75,7 @@ final class OrdersController
 
     /**
      * Photos for the account (12 for ₱100 a pack, 1 to the most an order may buy), paid like a plan: the same order page,
-     * with GCash, PayMaya and card (or the provider's page). Body: packs, and page: the slug of the page it is bought
+     * with the same ways to pay (or the provider's page). Body: packs, and page: the slug of the page it is bought
      * from, to come back to (optional).
      */
     public function storePhotos(ServerRequestInterface $request, Auth $auth, Billing $billing, PhotoAllowance $allowance, PaymentGateway $gateway): ResponseInterface
@@ -104,10 +109,12 @@ final class OrdersController
         $order = $this->ownedOrder($auth, $reference);
         $page = $order->page_id !== null ? Page::query()->where('id', $order->page_id)->first() : null;
         $attempt = $this->liveAttempt($order);
+        // whether a payment was ever started: a renewal order comes with its wallet filled in before anything is tried
+        $tried = PaymentAttempt::query()->withoutCache()->useWritePdo()->where('order_id', $order->id)->exists();
         if ($order->status === Order::PENDING) {
             // what the order page decides from (order.naluz.php): `method !== null` with no live attempt is the "That payment was not completed" notice
             $this->trace('order page', $order, $gateway, [
-                'branch' => !$this->online($gateway) ? 'not-online' : ($attempt !== null ? 'waiting' : ($order->method !== null ? 'not-completed-notice' : 'choose')),
+                'branch' => !$this->online($gateway) ? 'not-online' : ($attempt !== null ? 'waiting' : ($tried ? 'not-completed-notice' : 'choose')),
                 'go' => ($request->getQueryParams()['go'] ?? '') === '1',
             ]);
         }
@@ -119,15 +126,16 @@ final class OrdersController
             'online' => $this->online($gateway) && $order->provider === $gateway->name(),
             'go' => ($request->getQueryParams()['go'] ?? '') === '1', // just started an e-wallet payment: carry on to the wallet
             'attempt' => $attempt,
+            'tried' => $tried,
             'methods' => Order::METHODS,
             'recurring' => $plans->months((string) $order->period) !== null,
             'renewal' => $order->subscription_id !== null,
             // for each way to pay: renews by itself (the provider charges again), or the customer pays each period
             'auto' => $gateway instanceof OnlineGateway
-                ? [Order::GCASH => $gateway->canAutoCharge('gcash'), Order::PAYMAYA => $gateway->canAutoCharge('paymaya'), Order::CARD => $gateway->canAutoCharge('card')]
+                ? array_combine($methods = [...Order::WALLETS, Order::CARD], array_map($gateway->canAutoCharge(...), $methods))
                 : [],
             'cards' => (bool) config('saas.payments.paymongo.cards'),
-            'ewallet' => (bool) config('saas.payments.paymongo.ewallet'),
+            'wallets' => $this->wallets(),
             'qr' => $this->qrImage($gateway, $attempt),
             'canFakePay' => $gateway instanceof FakeGateway && $order->provider === 'fake' && $order->status === Order::PENDING,
             'instructions' => (string) config('saas.payments.manual_instructions'),
@@ -154,9 +162,9 @@ final class OrdersController
     }
 
     /**
-     * GCash or PayMaya: the customer entered their mobile number and chose one-time or subscribe. Starts the payment and
+     * An e-wallet: the customer entered their mobile number and chose one-time or subscribe. Starts the payment and
      * sends them to the order page, which takes them on to approve it in their wallet (a link, and the page follows it by itself).
-     * Body: method (gcash or paymaya), phone, billing (subscription or one_time).
+     * QR Ph comes here too, with no number. Body: method (a wallet that is on, or qrph), phone, billing (subscription or one_time).
      */
     public function pay(string $reference, ServerRequestInterface $request, Auth $auth, PaymentGateway $gateway, Plans $plans, Billing $ledger): ResponseInterface
     {
@@ -164,9 +172,10 @@ final class OrdersController
         $body = Request::body($request);
         $method = (string) ($body['method'] ?? '');
         $this->trace('pay clicked', $order, $gateway, ['asked' => $method, 'fields' => implode(',', array_keys($body))]);
-        $offered = config('saas.payments.paymongo.ewallet') ? [Order::GCASH, Order::PAYMAYA, Order::QRPH] : [Order::QRPH];
-        if (!in_array($method, $offered, true)) {
-            throw new ValidationException(['method' => [$offered === [Order::QRPH] ? 'Pay with QR Ph.' : 'Choose GCash, PayMaya or QR Ph.']]);
+        $wallets = $this->wallets();
+        if ($method !== Order::QRPH && !in_array($method, $wallets, true)) {
+            $names = implode(', ', array_map(static fn (string $w): string => Order::METHODS[$w], $wallets));
+            throw new ValidationException(['method' => [$wallets === [] ? 'Pay with QR Ph.' : 'Choose ' . $names . ' or QR Ph.']]);
         }
         // a QR Ph code is scanned in any banking app: no mobile number to ask for
         $phone = $method === Order::QRPH ? '' : self::mobile((string) ($body['phone'] ?? ''));
@@ -176,7 +185,7 @@ final class OrdersController
         $billing = $this->billingFor($order, $method, (string) ($body['billing'] ?? ''), $plans);
 
         try {
-            $this->start($order, $gateway, $method, $billing, $this->payer($auth, $phone));
+            $this->start($order, $gateway, $ledger, $method, $billing, $this->payer($auth, $phone));
             $this->trace('pay started', $order->refresh(), $gateway, ['asked' => $method]);
         } catch (PaymentException $e) {
             $this->trace('pay refused by the provider', $order, $gateway, ['asked' => $method, 'why' => $e->providerDetail !== '' ? $e->providerDetail : $e->getMessage()]);
@@ -191,7 +200,7 @@ final class OrdersController
      * Card: starts the payment and hands the browser what it needs to send the card to the provider itself (JSON). The card
      * details never come here. A card always subscribes when the plan renews. Answers 502 with a message when the provider fails.
      */
-    public function card(string $reference, Auth $auth, PaymentGateway $gateway, Plans $plans): ResponseInterface
+    public function card(string $reference, Auth $auth, PaymentGateway $gateway, Plans $plans, Billing $ledger): ResponseInterface
     {
         if (!config('saas.payments.paymongo.cards')) {
             throw new HttpException(404, 'Not Found');
@@ -199,9 +208,13 @@ final class OrdersController
         $order = $this->payableOrder($reference, $auth, $gateway);
         $billing = $this->billingFor($order, Order::CARD, Order::SUBSCRIPTION, $plans);
         try {
-            $started = $this->start($order, $gateway, Order::CARD, $billing, $this->payer($auth, ''));
+            $started = $this->start($order, $gateway, $ledger, Order::CARD, $billing, $this->payer($auth, ''));
         } catch (PaymentException $e) {
             return Response::json(['message' => $e->getMessage()], 502);
+        }
+        // paid by an earlier payment in the meantime: without the client key the browser cannot charge the card
+        if ($order->status !== Order::PENDING) {
+            return Response::json(['message' => 'This order is already paid. Reload the page.'], 409);
         }
         $user = $auth->user();
         return Response::json([
@@ -220,19 +233,28 @@ final class OrdersController
         $order = $this->ownedOrder($auth, $reference);
         if ($order->status === Order::PENDING && $gateway instanceof OnlineGateway && $this->online($gateway) && $order->provider === $gateway->name()) {
             $attempts = PaymentAttempt::query()->withoutCache()->useWritePdo()->where('order_id', $order->id)->orderBy('id', 'desc')->limit(3)->get()->all();
-            foreach ($attempts as $attempt) {
+            foreach ($attempts as $i => $attempt) {
+                // an older payment that has run out can no longer be approved, so it is not worth asking about
+                if ($i > 0 && $attempt->expired()) {
+                    continue;
+                }
                 $seen = $gateway->paymentStatus($attempt->provider_ref);
                 if ($seen !== null && $seen['paid'] && $seen['amount'] === $order->amount && ($seen['currency'] ?? $order->currency) === $order->currency) {
                     $billing->markPaid($order, $gateway->name(), $attempt->provider_ref);
                     $order->refresh();
                     break;
                 }
+                // declined, or timed out at the wallet: stop waiting for the one the page shows (a card has no method
+                // attached until the browser sends it, so this says nothing about cards)
+                if ($i === 0 && ($seen['unpayable'] ?? false) && in_array($attempt->method, Order::WALLETS, true) && !$attempt->expired()) {
+                    $attempt->forceFill(['expires_at' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s')])->save();
+                }
             }
         }
         return Response::json([
             'status' => $order->status,
             'paid' => $order->status === Order::PAID,
-            'live' => $this->liveAttempt($order) !== null,
+            'live' => $order->status === Order::PENDING && $this->liveAttempt($order) !== null,
         ]);
     }
 
@@ -271,7 +293,6 @@ final class OrdersController
         return Screen::back($backTo, 'Subscription cancelled.' . $until);
     }
 
-    /** Online payments (GCash, PayMaya, card) are how to pay when the provider has both its keys. */
     /**
      * A plan that cannot be bought: back to the editor's plan section, where the reason is shown. The usual redirect back of a validation error goes to
      * the Referer, which never carries "#plan": the buyer landed at the top of a long page and it looked as if the button did nothing.
@@ -288,6 +309,7 @@ final class OrdersController
         return Response::redirect($this->editUrl($page, 'plan'), 303);
     }
 
+    /** Online payments (e-wallets, QR Ph, cards) are how to pay when the provider has both its keys. */
     private function online(PaymentGateway $gateway): bool
     {
         return $gateway instanceof OnlineGateway && $gateway->onlineConfigured();
@@ -330,7 +352,7 @@ final class OrdersController
                     ? $newest->method . ' expires ' . ($newest->expires_at?->format('Y-m-d H:i:s') ?? 'never') . ' UTC, ' . ($newest->expired() ? 'EXPIRED' : 'live')
                     : 'none',
                 'now' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s') . ' UTC',
-                'ewallet' => (bool) config('saas.payments.paymongo.ewallet'),
+                'wallets' => implode(',', $this->wallets()),
                 'cards' => (bool) config('saas.payments.paymongo.cards'),
             ];
             // `warning`, not `info`: production runs with LOG_LEVEL=warning, which would drop info lines from the log file
@@ -342,13 +364,13 @@ final class OrdersController
 
     /**
      * Starts the payment at the provider (as the first invoice of an automatic subscription when it can charge this way
-     * again) and records it. A GCash payment cannot be charged again by itself, so it is only ever a manual subscription.
+     * again) and records it. GCash, GrabPay and ShopeePay cannot be charged again by themselves, so they are only ever manual subscriptions.
      *
      * @param array<string,string> $payer
      * @return array{ref:string,redirect_url:?string,client_key:string,subscription_ref:?string}
      * @throws PaymentException
      */
-    private function start(Order $order, PaymentGateway $gateway, string $method, string $billing, array $payer): array
+    private function start(Order $order, PaymentGateway $gateway, Billing $ledger, string $method, string $billing, array $payer): array
     {
         /** @var OnlineGateway $gateway */
         $returnUrl = rtrim((string) config('app.url'), '/') . '/dashboard/orders/' . $order->reference;
@@ -359,9 +381,9 @@ final class OrdersController
         $attempt->forceFill([
             'order_id' => $order->id, 'provider' => $gateway->name(), 'provider_ref' => $started['ref'], 'method' => $method, 'billing' => $billing,
             'redirect_url' => $started['redirect_url'], 'subscription_ref' => $started['subscription_ref'],
-            'expires_at' => (new \DateTimeImmutable('+20 minutes', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
+            'expires_at' => (new \DateTimeImmutable('+' . (self::APPROVAL_SECONDS[$method] ?? self::OTHER_SECONDS) . ' seconds', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
         ])->save();
-        $order->forceFill(['method' => $method, 'billing' => $billing, 'provider_ref' => $started['ref']])->save();
+        $ledger->noteStarted($order, $method, $billing, $started['ref']);
         return $started;
     }
 
@@ -404,7 +426,7 @@ final class OrdersController
         if ($method === Order::QRPH) {
             return Order::ONE_TIME; // a QR code cannot be charged again by itself: paid once, then a renewal is approved by scanning again
         }
-        // GCash and PayMaya: subscribe unless the customer chose a one-time payment
+        // e-wallets: subscribe unless the customer chose a one-time payment
         return $asked === Order::ONE_TIME ? Order::ONE_TIME : Order::SUBSCRIPTION;
     }
 
@@ -415,6 +437,20 @@ final class OrdersController
             return null;
         }
         return $gateway->qrImage($attempt->provider_ref);
+    }
+
+    /** The e-wallets that are switched on, in the order they are shown. @return list<string> */
+    private function wallets(): array
+    {
+        if (!config('saas.payments.paymongo.ewallet')) {
+            return [];
+        }
+        // the names people type are read too: any case, and maya / grabpay / shopeepay
+        $listed = array_map(static function (mixed $name): string {
+            $name = strtolower(trim((string) $name));
+            return ['maya' => Order::PAYMAYA, 'grabpay' => Order::GRABPAY, 'shopeepay' => Order::SHOPEEPAY][$name] ?? $name;
+        }, (array) config('saas.payments.paymongo.wallets'));
+        return array_values(array_intersect(Order::WALLETS, $listed));
     }
 
     /** The newest payment of the order that is still open. */

@@ -1,8 +1,12 @@
-{{-- The brand mark of a way to pay, drawn here (no image files): $id is gcash, paymaya, qrph, card-credit or card-mastercard. --}}
+{{-- The brand mark of a way to pay, drawn here (no image files): $id is gcash, paymaya, grab_pay, shopee_pay, qrph, card-credit or card-mastercard. --}}
 @if ($id === 'gcash')
 <span class="pay-logo pay-logo-gcash" aria-hidden="true">G</span>
 @elseif ($id === 'paymaya')
 <span class="pay-logo pay-logo-paymaya" aria-hidden="true">maya</span>
+@elseif ($id === 'grab_pay')
+<span class="pay-logo pay-logo-grab_pay" aria-hidden="true">Grab<br>Pay</span>
+@elseif ($id === 'shopee_pay')
+<span class="pay-logo pay-logo-shopee_pay" aria-hidden="true">S</span>
 @elseif ($id === 'qrph')
 <span class="pay-logo pay-logo-qrph" aria-hidden="true">
   <svg viewBox="0 0 48 48" width="100%" height="100%" focusable="false">
@@ -14,6 +18,6 @@
 </span>
 @elseif ($id === 'card-mastercard')
 <span class="pay-logo pay-logo-card-mastercard" aria-hidden="true"><i></i><i></i></span>
-@else
+@elseif ($id === 'card-credit')
 <span class="pay-logo pay-logo-card-credit" aria-hidden="true">VISA</span>
 @endif

@@ -10,7 +10,7 @@ use GuzzleHttp\ClientInterface;
 
 /**
  * PayMongo (https://developers.paymongo.com), two ways:
- *  - on our own order page (with the public key as well): GCash, PayMaya, QR Ph and cards through payment intents, and cards and
+ *  - on our own order page (with the public key as well): GCash, Maya, GrabPay, ShopeePay, QR Ph and cards through payment intents, and cards and
  *    Maya as subscriptions PayMongo keeps charging (PAYMONGO_SUBSCRIPTIONS, which PayMongo must enable on the account);
  *  - without the public key, PayMongo's hosted Checkout Session page.
  *
@@ -45,7 +45,7 @@ final class PayMongoGateway extends HostedGateway implements OnlineGateway
         return $this->secretKey !== '';
     }
 
-    /** Cards, GCash and PayMaya on our own page need the secret key (payment intents, subscriptions) and the public key (payment methods). */
+    /** Cards, e-wallets and QR Ph on our own page need the secret key (payment intents, subscriptions) and the public key (payment methods). */
     public function onlineConfigured(): bool
     {
         return $this->secretKey !== '' && $this->publicKey !== '';
@@ -56,7 +56,7 @@ final class PayMongoGateway extends HostedGateway implements OnlineGateway
         return $this->publicKey;
     }
 
-    /** PayMongo Subscriptions take cards and Maya (docs.paymongo.com); GCash cannot be charged again by itself. They also have to be enabled on the account. */
+    /** PayMongo Subscriptions take cards and Maya (docs.paymongo.com); the other wallets cannot be charged again by themselves. They also have to be enabled on the account. */
     public function canAutoCharge(string $method): bool
     {
         return $this->subscriptionsEnabled && in_array($method, [self::CARD, self::PAYMAYA], true);
@@ -149,6 +149,7 @@ final class PayMongoGateway extends HostedGateway implements OnlineGateway
         }
         return [
             'paid' => $attributes['status'] === 'succeeded',
+            'unpayable' => $attributes['status'] === 'awaiting_payment_method',
             'amount' => isset($attributes['amount']) ? (int) $attributes['amount'] : null,
             'currency' => isset($attributes['currency']) ? strtoupper((string) $attributes['currency']) : null,
         ];
@@ -277,7 +278,7 @@ final class PayMongoGateway extends HostedGateway implements OnlineGateway
 
     private function assertOnline(string $method): void
     {
-        if (!$this->onlineConfigured() || !in_array($method, [self::GCASH, self::PAYMAYA, self::CARD, self::QRPH], true)) {
+        if (!$this->onlineConfigured() || !in_array($method, [self::GCASH, self::PAYMAYA, self::GRABPAY, self::SHOPEEPAY, self::CARD, self::QRPH], true)) {
             throw new PaymentException('Online payment is not available right now. Please try again later.');
         }
     }
@@ -356,7 +357,7 @@ final class PayMongoGateway extends HostedGateway implements OnlineGateway
 
         $attributes = (array) ($event['data']['attributes'] ?? []);
         if (($attributes['type'] ?? '') === 'payment.paid') {
-            // a GCash, PayMaya or card payment: it says which payment intent it settles, and that is what we stored
+            // an e-wallet, QR Ph or card payment: it says which payment intent it settles, and that is what we stored
             $payment = (array) ($attributes['data']['attributes'] ?? []);
             $intent = (string) ($payment['payment_intent_id'] ?? '');
             if ($intent === '' || ($payment['status'] ?? 'paid') !== 'paid') {

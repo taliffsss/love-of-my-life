@@ -267,7 +267,8 @@ The release workflow writes these to the server's `deploy/.env.production` on ev
 | Where | Name | Meaning |
 |---|---|---|
 | Secret | `PAYMENTS_DRIVER`, `PAYMONGO_SECRET_KEY`, `PAYMONGO_PUBLIC_KEY`, `PAYMONGO_WEBHOOK_SECRET` | the live keys; the step runs only when the secret key is set |
-| Variable | `PAYMONGO_EWALLET` | `true` adds GCash and PayMaya to the order page once PayMongo approves them; anything else (or unset) = false, so **QR Ph is the only way to pay** |
+| Variable | `PAYMONGO_EWALLET` | `true` adds the e-wallets to the order page once PayMongo approves them; anything else (or unset) = false, so **QR Ph is the only way to pay** |
+| Setting | `PAYMONGO_WALLETS` | which e-wallets, comma separated: `gcash`, `paymaya` (Maya), `grab_pay`, `shopee_pay`. Default `gcash,paymaya`. On Vercel set it in the project's environment variables and redeploy (the release workflow does not write it to a server) |
 | Variable | `PAYMONGO_SUBSCRIPTIONS` | `true` once PayMongo has enabled Subscriptions on the account; anything else (or unset) = false |
 | Secret | `QA_EMAIL`, `QA_PASSWORD` | a normal test account (never an administrator), created once at container start by `bin/ensure-qa.php`, the way `ensure-admin.php` makes the administrator; an existing account is left as it is. 12+ characters |
 
@@ -278,14 +279,14 @@ Cards (Visa, Mastercard) stay hidden unless `PAYMONGO_CARDS=true`. QR Ph is alwa
 photos bought are the real ones; only the money changes. Nobody else is affected, and with `QA_EMAIL` unset there is no effect. To stop it,
 remove the `QA_EMAIL` secret (and `QA_*` from the server's `.env.production`) and redeploy.
 
-### GCash, PayMaya and cards, and subscriptions (PayMongo, the default)
+### E-wallets and cards, and subscriptions (PayMongo, the default)
 
 `PAYMENTS_DRIVER=auto` (the default) uses PayMongo as soon as `PAYMONGO_SECRET_KEY` is set. With `PAYMONGO_PUBLIC_KEY` as
-well, the order page lists **GCash, PayMaya, Credit card and Mastercard**; choosing one opens its form beneath it:
+well, the order page lists **QR Ph**, the e-wallets that are on (**GCash, Maya, GrabPay, ShopeePay**) and, with `PAYMONGO_CARDS=true`, **Credit card and Mastercard**; choosing one opens its form:
 
 | | What the customer does | Subscription |
 |---|---|---|
-| GCash, PayMaya | enters their mobile number, then approves the payment in the wallet | *Subscribe* is selected by default; *One-time payment* is the other choice |
+| GCash, Maya, GrabPay, ShopeePay | enters their mobile number, then approves the payment in the wallet (GCash waits 4 hours, Maya 30 minutes, GrabPay 15, ShopeePay 20) | *Subscribe* is selected by default; *One-time payment* is the other choice |
 | Credit card, Mastercard | enters the card on the page | always a subscription |
 
 A plan bought once (Forever) is always one-time. A renewal always continues its subscription. The card number goes from the
@@ -299,15 +300,16 @@ payment; paying an earlier one still reaches the order.
 
 **Who charges a subscription, by method** (docs.paymongo.com, Subscriptions):
 
-- **Cards and PayMaya: PayMongo charges them automatically** each period, once you set `PAYMONGO_SUBSCRIPTIONS=true`.
+- **Cards and Maya: PayMongo charges them automatically** each period, once you set `PAYMONGO_SUBSCRIPTIONS=true`.
   PayMongo support has to enable Subscriptions on your account first (and Card Vaulting for cards), so it is off by default.
   This app starts the subscription (customer, plan, subscription; the plan and customer are made once and reused), the
   customer pays the first invoice, and from then on it only asks PayMongo about the subscription (hourly by
   `php naluz schedule:run`, and whenever the owner opens the dashboard): each new paid invoice extends the page, and a
   subscription PayMongo cancels or gives up on ends here. PayMongo's subscription webhooks are not documented, so this is polling.
-- **GCash cannot be charged again by itself** (PayMongo does not list it as recurring), and neither can anything while
+- **Money to give back.** A customer who starts one wallet, switches, and approves both is charged twice; one can also approve a wallet after the order was cancelled. The order is credited once (or not at all) and the admin **Payments** page lists the payment under *Payments to refund*: refund it in PayMongo's dashboard, then press *Mark as refunded* (the button sends no money). If the second payment started a Maya or card subscription, the app stops that subscription itself; when it cannot, the row says which one to cancel.
+- **GCash, GrabPay and ShopeePay cannot be charged again by themselves** (PayMongo does not list them as recurring), and neither can anything while
   `PAYMONGO_SUBSCRIPTIONS` is off. Those subscriptions are *manual*: three days before the page expires a renewal order is
-  made, the dashboard shows "Renewal due: pay …", and the customer approves each payment. The pages say which kind a
+  made, the dashboard shows "Renewal due: pay …", and the customer approves each payment. **No reminder e-mail is sent**, and on Vercel nothing runs the schedule, so the renewal order appears when the owner opens their dashboard. The pages say which kind a
   subscription is.
 - **Unsubscribing:** the dashboard lists every subscription with an *Unsubscribe* button (and the page's Plan section has
   one). For an automatic subscription PayMongo is told to stop first; if that fails the subscription stays on and the

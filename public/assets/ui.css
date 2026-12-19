@@ -611,6 +611,8 @@ a.stat:hover { box-shadow: var(--shadow-2); }
 .pay-logo { display: grid; place-items: center; flex: none; width: 64px; height: 64px; border-radius: 16px; color: #fff; font-weight: 800; font-size: .95rem; letter-spacing: .02em; overflow: hidden; }
 .pay-logo-gcash { background: linear-gradient(145deg, #1a8cff, #0058d6); font-size: 2.1rem; font-family: var(--font-display, inherit); }
 .pay-logo-paymaya { background: #0c0c0c; color: #2ee88a; font-size: 1.15rem; text-transform: lowercase; letter-spacing: -.02em; }
+.pay-logo-grab_pay { background: #fff; border: 1px solid var(--line-2); color: #00a14f; font-size: 1.15rem; line-height: .95; text-align: center; }
+.pay-logo-shopee_pay { background: #ee4d2d; font-size: 2.1rem; font-family: var(--font-display, inherit); }
 .pay-logo-qrph { background: #fff; border: 1px solid var(--line-2); padding: 9px; }
 .pay-logo-card-credit { background: #1a1f71; font-style: italic; }
 .pay-logo-card-mastercard { background: #222; gap: 0; }
@@ -620,7 +622,7 @@ a.stat:hover { box-shadow: var(--shadow-2); }
 dialog.pay-dialog { width: min(460px, calc(100% - 32px)); max-height: calc(100dvh - 32px); overflow: auto; }
 .pay-dialog-head { display: flex; align-items: center; gap: 14px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .pay-dialog-head .pay-logo { width: 48px; height: 48px; border-radius: 12px; font-size: .8rem; }
-.pay-dialog-head .pay-logo-gcash { font-size: 1.6rem; }
+.pay-dialog-head .pay-logo-gcash, .pay-dialog-head .pay-logo-shopee_pay { font-size: 1.6rem; }
 .pay-dialog-head .pay-logo-qrph { padding: 7px; }
 .pay-dialog-head .pay-name { flex: 1; }
 .pay-dialog-head h2 { margin: 0; font-size: 1.15rem; }
@@ -630,7 +632,8 @@ dialog.pay-dialog { width: min(460px, calc(100% - 32px)); max-height: calc(100dv
   .pay-grid { gap: 8px; }
   .pay-tile { gap: 8px; padding: 6px; }
   .pay-logo { width: 48px; height: 48px; border-radius: 12px; }
-  .pay-logo-gcash { font-size: 1.6rem; }
+  .pay-logo-gcash, .pay-logo-shopee_pay { font-size: 1.6rem; }
+  .pay-logo-grab_pay { font-size: .9rem; }
   .pay-name small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .pay-tile { transition: none; } .pay-tile:hover { transform: none; } }

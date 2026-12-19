@@ -19,12 +19,15 @@ use Naluz\Database\Orm\Model;
  * @property ?string $redirect_url where an e-wallet payment is approved
  * @property ?string $subscription_ref the provider's subscription this is the first payment of
  * @property ?\DateTimeImmutable $expires_at
+ * @property ?\DateTimeImmutable $extra_paid_at paid although the order was already paid: to be refunded by hand
+ * @property ?\DateTimeImmutable $extra_resolved_at when the admin dealt with that
  */
 final class PaymentAttempt extends Model
 {
     // encrypted in the database (App\Services\PaymentVault); provider_ref also has a blind index to look a payment up by
     protected array $casts = [
         'order_id' => 'integer', 'expires_at' => 'datetime', 'created_at' => 'datetime',
+        'extra_paid_at' => 'datetime', 'extra_resolved_at' => 'datetime',
         'provider_ref' => 'encrypted', 'redirect_url' => 'encrypted', 'subscription_ref' => 'encrypted',
     ];
 

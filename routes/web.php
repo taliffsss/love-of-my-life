@@ -63,6 +63,7 @@ $router->group(['prefix' => 'admin', 'middleware' => ['auth', 'verified', 'admin
     $router->post('/users/{user}/status', [UsersController::class, 'status'])->where('user', '\d+')->middleware(['throttle:60,1']);
     $router->delete('/users/{user}', [UsersController::class, 'destroy'])->where('user', '\d+')->middleware(['throttle:30,1']);
     $router->get('/payments', [AdminController::class, 'payments'])->name('admin.payments');
+    $router->post('/payments/extra/{id}/refunded', [AdminController::class, 'refunded'])->name('admin.payments.refunded');
     $router->get('/traffic', [AdminController::class, 'traffic'])->name('admin.traffic');
 });
 

@@ -1,5 +1,5 @@
 {{-- The account's photos: used, left, where the allowance comes from, and how to get more: buy photos (12 for ₱100, paid like a plan:
-     the same order page, GCash, PayMaya or card) or upgrade the plan. Needs $usage and $packs (App\Services\PhotoAllowance);
+     the same order page and ways to pay) or upgrade the plan. Needs $usage and $packs (App\Services\PhotoAllowance);
      $pageSlug brings the buyer back to that page after paying; $upgradeUrl (optional) is where the plans to upgrade to are. --}}
 @php
   $u = $usage;
@@ -59,7 +59,7 @@
       @endif
     </form>
     @include('partials.errors', ['field' => 'packs'])
-    <p class="hint">Photos are paid once and kept for good, shared by all your pages. You pay the same way as a plan: GCash, PayMaya or a card.</p>
+    <p class="hint">Photos are paid once and kept for good, shared by all your pages. You pay the same way as a plan.</p>
   </div>
   @endif
 </div>

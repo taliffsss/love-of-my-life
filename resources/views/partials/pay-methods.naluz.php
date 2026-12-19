@@ -1,19 +1,20 @@
-{{-- The ways to pay: QR Ph, and (when $ewallet) GCash and PayMaya, and (when $cards) Credit card and Mastercard. Each is a square tile; choosing one opens its form in a dialog, and QR Ph makes the payment and shows its code at once. Needs $order, $recurring (the plan renews), $renewal and $auto (method => the provider charges
-     again by itself). Rules, enforced by OrdersController: a card always subscribes; GCash and PayMaya subscribe unless the
+{{-- The ways to pay: QR Ph, the e-wallets in $wallets (GCash, Maya, GrabPay, ShopeePay), and (when $cards) Credit card and Mastercard. Each is a square tile; choosing one opens its form in a dialog, and QR Ph makes the payment and shows its code at once. Needs $order, $recurring (the plan renews), $renewal and $auto (method => the provider charges
+     again by itself). Rules, enforced by OrdersController: a card always subscribes; an e-wallet subscribes unless the
      customer picks one-time; a plan paid once (Forever) is always one-time; a renewal continues its subscription. --}}
 @php
   $money = \App\Services\Plans::money($order->amount, $order->currency);
   $every = ['month' => 'every month', 'year' => 'every year'][(string) $order->period] ?? 'each period';
   $options = [
     'gcash' => ['label' => 'GCash', 'hint' => 'E-wallet', 'kind' => 'wallet', 'method' => 'gcash'],
-    'paymaya' => ['label' => 'PayMaya', 'hint' => 'E-wallet', 'kind' => 'wallet', 'method' => 'paymaya'],
+    'paymaya' => ['label' => 'Maya', 'hint' => 'E-wallet', 'kind' => 'wallet', 'method' => 'paymaya'],
+    'grab_pay' => ['label' => 'GrabPay', 'hint' => 'E-wallet', 'kind' => 'wallet', 'method' => 'grab_pay'],
+    'shopee_pay' => ['label' => 'ShopeePay', 'hint' => 'E-wallet', 'kind' => 'wallet', 'method' => 'shopee_pay'],
     'qrph' => ['label' => 'QR Ph', 'hint' => 'Any bank or e-wallet', 'kind' => 'qr', 'method' => 'qrph'],
     'card-credit' => ['label' => 'Credit card', 'hint' => 'Credit card', 'kind' => 'card', 'method' => 'card'],
     'card-mastercard' => ['label' => 'Mastercard', 'hint' => 'Credit or debit', 'kind' => 'card', 'method' => 'card'],
   ];
-  if (empty($ewallet)) {
-    unset($options['gcash'], $options['paymaya']); // GCash and PayMaya are hidden until PAYMONGO_EWALLET=true
-  }
+  // a wallet shows only when it is switched on (PAYMONGO_EWALLET and PAYMONGO_WALLETS)
+  $options = array_filter($options, static fn (array $o): bool => $o['kind'] !== 'wallet' || in_array($o['method'], $wallets, true));
   if (empty($cards)) {
     unset($options['card-credit'], $options['card-mastercard']); // cards are hidden until PAYMONGO_CARDS=true
   }
@@ -23,9 +24,10 @@
   $renews = function (string $method, string $name) use ($auto, $every): string {
     return !empty($auto[$method])
       ? 'Renews automatically ' . $every . '. Cancel any time in your account.'
-      : 'Renews ' . $every . ': you will get a reminder and approve each payment with ' . $name . '. Cancel any time in your account.';
+      : 'Renews ' . $every . ', not by itself: from ' . \App\Services\Subscriptions::LEAD_DAYS . ' days before it ends, the renewal is waiting in your dashboard for you to approve with ' . $name . '. We do not send a reminder yet. Cancel any time in your account.';
   };
 @endphp
+@include('partials.errors', ['field' => 'method'])
 <div class="pay-grid" role="group" aria-label="How do you want to pay?">
   @foreach ($options as $id => $opt)
   @if ($opt['kind'] === 'qr')

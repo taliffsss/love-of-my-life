@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\Page;
+use App\Models\PaymentAttempt;
 use App\Models\User;
 use Naluz\Database\Connection;
 
@@ -133,6 +134,46 @@ final class Billing
             (new Subscriptions($this->db, $this->plans, $this))->recordPaid($order); // a subscription order starts or renews the subscription
             return true;
         });
+    }
+
+    /**
+     * Records on a pending order the payment just started for it. An order paid while the provider was being asked keeps
+     * what paid it: that is how a later payment is recognised as a second one (recordExtraPayment).
+     */
+    public function noteStarted(Order $order, string $method, string $billing, string $providerRef): void
+    {
+        $this->db->table('orders')->where('id', '=', $order->id)->where('status', '=', Order::PENDING)->update([
+            'method' => $method,
+            'billing' => $billing,
+            // raw SQL does not go through the model, so the sealing is done here (App\Services\PaymentVault)
+            'provider_ref' => PaymentVault::seal($providerRef),
+            'provider_ref_idx' => PaymentVault::index($providerRef),
+            'updated_at' => (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
+        ]);
+        $order->refresh();
+    }
+
+    /**
+     * A payment the customer got nothing for: a second one for an order another payment had already paid, or one for a
+     * cancelled order. Nothing is refunded here: the payment is marked for the admin Payments page. Returns its attempt,
+     * or null when it is neither (the order is still open, or it is the payment that paid it, delivered again).
+     */
+    public function recordExtraPayment(Order $order, string $provider, string $providerRef, ?\DateTimeImmutable $now = null): ?PaymentAttempt
+    {
+        $now ??= new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        $current = Order::query()->withoutCache()->useWritePdo()->find($order->id);
+        if (!$current instanceof Order || $current->status === Order::PENDING || ($current->status === Order::PAID && (string) $current->provider_ref === $providerRef)) {
+            return null;
+        }
+        $attempt = PaymentAttempt::withProviderRef($provider, $providerRef);
+        if (!$attempt instanceof PaymentAttempt || $attempt->order_id !== $current->id) {
+            return null;
+        }
+        if ($attempt->extra_paid_at === null) {
+            $attempt->forceFill(['extra_paid_at' => $now->format('Y-m-d H:i:s')])->save();
+            logger()->error('[payments] order {reference} ({status}) took a payment it cannot use: refund it by hand (admin, Payments)', ['reference' => $current->reference, 'status' => $current->status]);
+        }
+        return $attempt;
     }
 
     /** A pending order the provider says will not be paid (its checkout expired). Returns false when it was not pending. */
