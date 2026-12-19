@@ -60,6 +60,15 @@ final class LegalPagesTest extends TestCase
         $this->assertSame(['₱1,000'], array_values(array_unique(preg_match_all('/₱[\d,]+/u', $terms, $m) ? $m[0] : [])), 'only the liability floor is a peso amount: plan prices would drift from config/saas.php');
     }
 
+    public function testTheyDoNotPromiseAutomaticChargingForEveryCardOrMayaSubscription(): void
+    {
+        $terms = (string) $this->get('/terms')->getBody();
+        $this->assertStringContainsString('GrabPay', $terms);
+        $this->assertStringContainsString('ShopeePay', $terms);
+        $this->assertStringContainsString('only where the order page says so before you pay', $terms);
+        $this->assertStringContainsString('mobile number', (string) $this->get('/privacy')->getBody());
+    }
+
     public function testTheyAreLinkedAndInTheSitemap(): void
     {
         foreach (['/', '/register'] as $uri) {

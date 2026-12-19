@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (branch `feat/ewallets`)
+
+- **GrabPay and ShopeePay** on the order page, beside GCash and Maya (shown as "Maya", no longer "PayMaya"). Which e-wallets are offered is `PAYMONGO_WALLETS` (with `PAYMONGO_EWALLET=true`); the default is `gcash,paymaya`, so a deploy switches nothing new on. Both renew like GCash: the customer approves each payment.
+- **Money that bought nothing is listed for the admin** (Payments page, "Payments to refund"): a second payment of an already paid order, or a payment of a cancelled order. It is refunded by hand. Nothing is refunded automatically. When that second payment started a PayMongo (Maya or card) subscription, the subscription is stopped so it does not charge again.
+- A wallet payment that was declined or ran out shows the ways to pay again within seconds, and each wallet is waited for as long as it allows (GCash 4 hours, Maya 30 minutes, GrabPay 15, ShopeePay 20).
+- The order page no longer promises a renewal reminder (none is sent), and a new renewal order no longer says a payment was not completed.
+- Terms and Privacy name the new ways to pay, say a card or Maya subscription is charged automatically only where the order page says so, and mention the wallet mobile number (version 1.3).
+- The waiting order page checks every 30 seconds after the first two minutes, and no longer reloads while a form is open.
+- **Migration** `2026_12_19_000022_flag_extra_payments` (two columns on `payment_attempts`).
+
 ## 3.19.1 (2026-11-28, branch `main-v2`)
 
 - **The production image runs PHP 8.5.13** (was 8.3). OPcache is built into PHP 8.5, and Composer in the build is 2.9. CI also tests PHP 8.5.

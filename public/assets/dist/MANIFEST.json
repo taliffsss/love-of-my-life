@@ -5,7 +5,7 @@
       "public/assets/depth.css",
       "public/assets/app.css"
     ],
-    "sha256": "0670a7a596b903ad83ae45decb0155f57b4666e925bebfabaea6bd6a0163691c"
+    "sha256": "7bee9f66a0d4a56fcb5004e08fb60d4243b304d838a77bbd17b911d3fd629ee3"
   },
   "home.css": {
     "sources": [
@@ -27,7 +27,7 @@
       "the bar",
       "the dashboard"
     ],
-    "sha256": "6cbddfd2743e5e585dc1f7a2455245b6dffec0e877f0b490f2b6d0892fe18046"
+    "sha256": "24bcfea58531eb3936a651f792998927ee22ced6e0904b495d5f264d44a6e327"
   },
   "page.css": {
     "sources": [
@@ -50,13 +50,13 @@
       "the bar",
       "the dashboard"
     ],
-    "sha256": "fb6d7259ada3bc33e2fdcd7e9e15bdc6691a8f28cf6ee46ea4b104ff95a34b43"
+    "sha256": "aa52a74b173a82d5f88c7e6e0367e3b8971575d7f1462ecc95cb2618d30ab3b9"
   },
   "ui.js": {
     "sources": [
       "public/assets/ui.js"
     ],
-    "sha256": "5071a28684e8bf8fb2f4bfb49e1a240fc2b66a3d4d8676edbea365b0a7486be7"
+    "sha256": "99284c80685fec8b0663e6a28ee8720bb47de37a95a24a5de993a81cfd84fdfa"
   },
   "ui-public.js": {
     "sources": [
@@ -68,7 +68,7 @@
       "landing header",
       "dialogs"
     ],
-    "sha256": "5071a28684e8bf8fb2f4bfb49e1a240fc2b66a3d4d8676edbea365b0a7486be7"
+    "sha256": "99284c80685fec8b0663e6a28ee8720bb47de37a95a24a5de993a81cfd84fdfa"
   },
   "depth.js": {
     "sources": [

@@ -26,7 +26,7 @@ use Naluz\Database\Orm\Model;
  * @property string $provider
  * @property ?string $provider_ref
  * @property ?\DateTimeImmutable $paid_at
- * @property ?string $method gcash, paymaya, qrph or card
+ * @property ?string $method gcash, paymaya, grab_pay, shopee_pay, qrph or card
  * @property string $billing one_time or subscription
  * @property ?int $subscription_id the subscription a renewal order belongs to
  * @property ?string $checkout_url the provider's hosted checkout for a pending order
@@ -42,9 +42,13 @@ final class Order extends Model
     /** How a customer pays. A card is any Visa or Mastercard. */
     public const GCASH = 'gcash';
     public const PAYMAYA = 'paymaya';
+    public const GRABPAY = 'grab_pay';
+    public const SHOPEEPAY = 'shopee_pay';
     public const CARD = 'card';
     public const QRPH = 'qrph';
-    public const METHODS = [self::GCASH => 'GCash', self::PAYMAYA => 'PayMaya', self::CARD => 'Credit card', self::QRPH => 'QR Ph'];
+    public const METHODS = [self::GCASH => 'GCash', self::PAYMAYA => 'Maya', self::GRABPAY => 'GrabPay', self::SHOPEEPAY => 'ShopeePay', self::CARD => 'Credit card', self::QRPH => 'QR Ph'];
+    /** The e-wallets, in the order they are offered; which of them are on is `saas.payments.paymongo.wallets`. */
+    public const WALLETS = [self::GCASH, self::PAYMAYA, self::GRABPAY, self::SHOPEEPAY];
 
     public const ONE_TIME = 'one_time';
     public const SUBSCRIPTION = 'subscription';

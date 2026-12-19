@@ -7,7 +7,7 @@ namespace App\Services\Payments;
 use App\Models\Order;
 
 /**
- * A provider that takes GCash, PayMaya and cards on our own order page (no hosted checkout page). The customer's card
+ * A provider that takes e-wallets (GCash, Maya, GrabPay, ShopeePay), QR Ph and cards on our own order page (no hosted checkout page). The customer's card
  * number never reaches this server: the browser sends it straight to the provider with the public key.
  *
  * `$payer` is ['name', 'first_name', 'last_name', 'email', 'phone'] (phone like +639171234567, empty for a card).
@@ -16,6 +16,8 @@ interface OnlineGateway extends PaymentGateway
 {
     public const GCASH = 'gcash';
     public const PAYMAYA = 'paymaya';
+    public const GRABPAY = 'grab_pay';
+    public const SHOPEEPAY = 'shopee_pay';
     public const CARD = 'card';
     public const QRPH = 'qrph';
 
@@ -54,9 +56,10 @@ interface OnlineGateway extends PaymentGateway
     public function qrImage(string $ref): ?string;
 
     /**
-     * What the provider says about a payment (for when its webhook has not arrived).
+     * What the provider says about a payment (for when its webhook has not arrived). `unpayable` means it has no way to pay
+     * attached: for an e-wallet, which is attached when the payment starts, the customer declined it or ran out of time.
      *
-     * @return array{paid:bool,amount:?int,currency:?string}|null null when it cannot say
+     * @return array{paid:bool,unpayable:bool,amount:?int,currency:?string}|null null when it cannot say
      */
     public function paymentStatus(string $ref): ?array;
 

@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\Page;
+use App\Models\PaymentAttempt;
 use App\Models\User;
 use App\Support\Time;
 use Naluz\Database\Connection;
@@ -250,6 +251,37 @@ final class AdminStats
             'cancelled' => $count(Order::CANCELLED),
             'byProvider' => $byProvider,
         ];
+    }
+
+    /**
+     * Payments the customer got nothing for (paid twice, or for a cancelled order), not yet dealt with.
+     *
+     * @return list<array{id:int,reference:string,why:string,email:string,method:string,amount:int,currency:string,provider_ref:string,subscription_ref:string,paid_at:\DateTimeImmutable}>
+     */
+    public function extraPayments(): array
+    {
+        $out = [];
+        $attempts = PaymentAttempt::query()->withoutCache()->whereNotNull('extra_paid_at')->whereNull('extra_resolved_at')->orderBy('id', 'desc')->get();
+        foreach ($attempts as $attempt) {
+            $order = Order::query()->withoutCache()->find($attempt->order_id);
+            if (!$order instanceof Order) {
+                continue;
+            }
+            $user = User::query()->withTrashed()->where('id', $order->user_id)->first();
+            $out[] = [
+                'id' => (int) $attempt->id,
+                'reference' => $order->reference,
+                'why' => $order->status === Order::CANCELLED ? 'Order was cancelled' : 'Paid twice',
+                'email' => $user instanceof User ? $user->email : 'Deleted user',
+                'method' => Order::METHODS[$attempt->method] ?? $attempt->method,
+                'amount' => $order->amount,
+                'currency' => $order->currency,
+                'provider_ref' => (string) $attempt->provider_ref,
+                'subscription_ref' => (string) $attempt->subscription_ref, // still set: it could not be stopped
+                'paid_at' => $attempt->extra_paid_at,
+            ];
+        }
+        return $out;
     }
 
     /**

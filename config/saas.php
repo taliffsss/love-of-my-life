@@ -55,15 +55,15 @@ return [
     // mailbox that is read (privacy requests, reports, support). `version` and `updated` are printed on both documents: change them
     // whenever the text changes in a way that matters to users.
     // The day the words of the public pages (landing, occasions, invitations) last changed: the sitemap's <lastmod> for them.
-    'seo' => ['updated' => '2026-11-28'],
+    'seo' => ['updated' => '2026-12-19'],
 
     'legal' => [
         'operator' => (string) env('LEGAL_OPERATOR_NAME', 'Love of My Life'),
         'address' => (string) env('LEGAL_ADDRESS', 'Philippines'),
         'email' => (string) env('LEGAL_CONTACT_EMAIL', 'hello@loveofmylife.love'),
         'dpo' => (string) env('LEGAL_DPO_NAME', ''),
-        'version' => '1.2',
-        'updated' => '2026-10-21',
+        'version' => '1.3',
+        'updated' => '2026-12-19',
     ],
 
     'currency' => 'PHP',
@@ -82,10 +82,12 @@ return [
             'secret_key' => (string) env('PAYMONGO_SECRET_KEY', ''),
             // PayMongo Subscriptions (cards and Maya charged again by PayMongo) must be enabled on the account by PayMongo support first
             'subscriptions' => filter_var(env('PAYMONGO_SUBSCRIPTIONS', false), FILTER_VALIDATE_BOOLEAN),
-            // needed with the secret key to take GCash, PayMaya and cards on our own page (PayMongo makes the payment method and attaches it with the public key)
-            // GCash and PayMaya on our own page stay hidden (and their pay route refuses them) until this is true: they need PayMongo's approval first.
+            // needed with the secret key to take e-wallets and cards on our own page (PayMongo makes the payment method and attaches it with the public key)
+            // The e-wallets on our own page stay hidden (and their pay route refuses them) until this is true: they need PayMongo's approval first.
             // QR Ph is always offered.
             'ewallet' => filter_var(env('PAYMONGO_EWALLET', false), FILTER_VALIDATE_BOOLEAN),
+            // which e-wallets, once PAYMONGO_EWALLET=true: gcash, paymaya (Maya), grab_pay, shopee_pay. GrabPay and ShopeePay stay off until listed.
+            'wallets' => array_values(array_filter(array_map('trim', explode(',', (string) env('PAYMONGO_WALLETS', 'gcash,paymaya'))))),
             // cards (Visa, Mastercard) on our own page are hidden until this is true; the card routes answer 404 meanwhile
             'cards' => filter_var(env('PAYMONGO_CARDS', false), FILTER_VALIDATE_BOOLEAN),
             'public_key' => (string) env('PAYMONGO_PUBLIC_KEY', ''),

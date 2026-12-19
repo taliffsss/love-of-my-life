@@ -886,8 +886,9 @@ for (const form of $$("form[data-confirm]")) {
   const wait = $("#order-wait");
   if (wait) {
     const state = $("#wait-state", wait);
-    const expires = Number(wait.dataset.expires) * 1000;
+    const started = Date.now();
     let busy = false;
+    let timer = 0;
     const check = async () => {
       if (busy) return;
       busy = true;
@@ -897,6 +898,9 @@ for (const form of $$("form[data-confirm]")) {
         if (data.paid) {
           if (state) state.textContent = "Payment received. Thank you!";
           setTimeout(() => location.reload(), 600);
+        } else if (data.live === false && !$("dialog[open]")) {
+          // declined or run out at the wallet: show the choices again, but never while another way is being filled in
+          location.reload();
         }
       } catch {
         // a missed check is retried on the next one
@@ -904,12 +908,22 @@ for (const form of $$("form[data-confirm]")) {
         busy = false;
       }
     };
-    const poll = setInterval(check, 5000);
-    const expiry = setTimeout(() => location.reload(), Math.max(1000, expires - Date.now()));
-    window.addEventListener("pagehide", () => {
-      clearInterval(poll);
-      clearTimeout(expiry);
+    // every 5 seconds at first; a wallet can be waited for for hours, so then every 30, and at once on coming back to the tab
+    const next = () => {
+      timer = setTimeout(async () => {
+        await check();
+        next();
+      }, Date.now() - started < 120000 ? 5000 : 30000);
+    };
+    const back = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("pagehide", () => clearTimeout(timer));
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) location.reload(); // restored by the Back button: the waiting state shown is old
     });
+    next();
     const link = $("#continue-link", wait);
     if (link && wait.dataset.go === "1") setTimeout(() => (location.href = link.href), 700);
     check();

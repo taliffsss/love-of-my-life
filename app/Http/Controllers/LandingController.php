@@ -140,7 +140,7 @@ final class LandingController
         }
         $faq[] = ['How many photos can I add?', "Photos belong to your account and are shared by all your pages. The free preview includes {$freePhotos}; each live page adds the photos of its plan: {$perPlan}. Every photo counts until you delete it. When you run out, add {$pack['photos']} more for " . Plans::money($pack['price']) . "; they never expire. Each photo can be up to {$maxPhoto} and fits every template without being stretched."];
         $faq[] = ['What happens when a monthly or yearly plan ends?', 'The page rests: visitors see a short note instead of your content, and nothing is deleted. Renew from your dashboard, for a month or a year, and it is back immediately, with the same link. Renewing early adds the time to what is left.'];
-        $faq[] = ['How do I pay?', 'Pick a plan in your dashboard. You will see the amount and an order reference to pay by GCash or Maya.'];
+        $faq[] = ['How do I pay?', 'Pick a plan in your dashboard. You will see the amount and the ways to pay, and your page goes online once the payment is confirmed.'];
         return $faq;
     }
 

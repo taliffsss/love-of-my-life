@@ -9,7 +9,9 @@ use App\Models\PaymentAttempt;
 use App\Services\Billing;
 use App\Services\Payments\HostedGateway;
 use App\Services\Payments\InvalidWebhook;
+use App\Services\Payments\OnlineGateway;
 use App\Services\Payments\PayMongoGateway;
+use App\Services\Payments\PaymentException;
 use App\Services\Payments\WebhookNotice;
 use App\Services\Payments\XenditGateway;
 use Naluz\Http\Response;
@@ -83,10 +85,33 @@ final class WebhooksController
         }
         if ($order->status === Order::CANCELLED) {
             logger()->warning('[payments] order {reference} was paid after it was cancelled: refund it or grant it by hand', ['reference' => $order->reference]);
-            return Response::json(['ok' => true, 'ignored' => true]);
         }
-
-        $billing->markPaid($order, $provider, $notice->providerRef);
+        // a cancelled order or one already paid is not credited: the money is listed for the admin to give back
+        if (!$billing->markPaid($order, $provider, $notice->providerRef)) {
+            $extra = $billing->recordExtraPayment($order, $provider, $notice->providerRef);
+            if ($extra !== null) {
+                $this->stopSubscription($extra, $gateway);
+            }
+        }
         return Response::json(['ok' => true]);
+    }
+
+    /**
+     * A payment to give back that was the first charge of a PayMongo subscription: stop it, or it charges again every period
+     * with nothing to show for it (this is not a refund). When it cannot be stopped, the admin row keeps naming it.
+     */
+    private function stopSubscription(PaymentAttempt $attempt, HostedGateway $gateway): void
+    {
+        $subscription = (string) $attempt->subscription_ref;
+        if ($subscription === '' || !$gateway instanceof OnlineGateway) {
+            return;
+        }
+        try {
+            $gateway->cancelSubscription($subscription);
+        } catch (PaymentException) {
+            logger()->error('[payments] could not stop the subscription behind a second payment of order {id}: do it by hand', ['id' => $attempt->order_id]);
+            return;
+        }
+        $attempt->forceFill(['subscription_ref' => null])->save();
     }
 }
